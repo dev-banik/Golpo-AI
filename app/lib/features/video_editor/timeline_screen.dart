@@ -21,6 +21,7 @@ import '../../shared/widgets/big_action_tile.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/error_card.dart';
 import '../../shared/widgets/video_player_view.dart';
+import '../settings/provider_setup_screen.dart';
 import '../video_export/render_screen.dart';
 
 final _projectProvider = StreamProvider.autoDispose.family<Project?, String>(
@@ -489,6 +490,19 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
               onSelectionChanged: (v) => _saveSettings(proj, copy()..subtitlePosition = v.first),
             ),
           ],
+          if (rs.subtitles)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(s.t('karaoke_captions')),
+              value: rs.captionStyle == 'karaoke',
+              onChanged: (v) => _saveSettings(proj, copy()..captionStyle = v ? 'karaoke' : 'plain'),
+            ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(s.t('cinematic_look')),
+            value: rs.cinematic,
+            onChanged: (v) => _saveSettings(proj, copy()..cinematic = v),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(s.t('intro_outro')),
@@ -513,12 +527,12 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 }
 
-class _VideoKindCard extends StatelessWidget {
+class _VideoKindCard extends ConsumerWidget {
   const _VideoKindCard({required this.imageReady});
   final bool imageReady;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final s = S.of(context);
     final scheme = Theme.of(context).colorScheme;
     return Card(
@@ -545,6 +559,24 @@ class _VideoKindCard extends StatelessWidget {
               s.t(imageReady ? 'video_kind_image_desc' : 'video_kind_textcard_desc'),
               style: const TextStyle(fontSize: 17),
             ),
+            if (!imageReady) ...[
+              const SizedBox(height: 8),
+              Text(s.t('connect_images_hint'), style: const TextStyle(fontSize: 16)),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.add_photo_alternate_rounded),
+                  label: Text(s.t('connect_images')),
+                  onPressed: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const ProviderSetupScreen()),
+                    );
+                    ref.invalidate(imageProviderReadyProvider);
+                  },
+                ),
+              ),
+            ],
             const Divider(height: 24),
             Row(
               children: [

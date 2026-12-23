@@ -32,13 +32,93 @@ const List<String> kAudioEncode = ['-c:a', 'aac', '-b:a', '128k', '-ar', '44100'
 /// Silence before narration starts inside a scene, and after it ends.
 const double kLeadIn = 0.3;
 const double kTail = 0.3;
-const double kFade = 0.3;
+const double kFade = 0.25;
 const double kMinSceneSec = 2.0;
 
-enum KenBurns { zoomIn, zoomOut, panRight, panLeft, still }
+enum KenBurns { zoomIn, zoomOut, panRight, panLeft, panUp, panDown, still }
 
 KenBurns kenBurnsFor(int sceneIndex) =>
     const [KenBurns.zoomIn, KenBurns.panRight, KenBurns.zoomOut, KenBurns.panLeft][sceneIndex % 4];
+
+/// Crossfade between shots inside one scene (seconds).
+const double kShotXfade = 0.5;
+
+/// Shortest shot (seconds) worth cutting to.
+const double kMinShotSec = 1.6;
+
+/// A crop of the source image, as fractions (0..1) of its width/height.
+/// Used for "virtual close-up" shots cut from a single picture.
+class CropRect {
+  const CropRect(this.x, this.y, this.w, this.h);
+  final double x, y, w, h;
+
+  @override
+  String toString() => 'CropRect($x, $y, $w, $h)';
+}
+
+/// One camera shot inside a scene: a still picture with camera motion.
+class ShotInput {
+  const ShotInput({required this.imagePath, required this.duration, this.motion = KenBurns.zoomIn, this.crop});
+  final String imagePath;
+
+  /// Input length in seconds, including the crossfade overlap with the next
+  /// shot (see [shotDurations]).
+  final double duration;
+  final KenBurns motion;
+  final CropRect? crop;
+}
+
+/// Per-shot input durations for [n] shots chained with [kShotXfade]
+/// crossfades so that the result is exactly [total] seconds long:
+/// `sum(d) - (len-1) * kShotXfade == total`. Fewer shots are returned when
+/// [total] is too short for each to last at least [kMinShotSec].
+List<double> shotDurations(double total, int n) {
+  if (n <= 1 || total <= 0) return [total];
+  var count = n;
+  while (count > 1 && (total + (count - 1) * kShotXfade) / count < kMinShotSec) {
+    count--;
+  }
+  if (count == 1) return [total];
+  final each = (total + (count - 1) * kShotXfade) / count;
+  return List<double>.filled(count, each);
+}
+
+/// Deterministic, varied camera motion for a shot. Close-ups get a slow
+/// push-in; never [KenBurns.still].
+KenBurns motionForShot(int sceneIndex, int shotIndex, {bool closeUp = false}) {
+  if (closeUp) return (sceneIndex + shotIndex).isEven ? KenBurns.zoomIn : KenBurns.zoomOut;
+  const cycle = [
+    KenBurns.zoomIn,
+    KenBurns.panRight,
+    KenBurns.zoomOut,
+    KenBurns.panLeft,
+    KenBurns.panUp,
+    KenBurns.zoomIn,
+    KenBurns.panDown,
+    KenBurns.panRight,
+  ];
+  return cycle[(sceneIndex * 3 + shotIndex) % cycle.length];
+}
+
+/// A tighter crop for later shots cut from the same picture: shot 0 is the
+/// full frame (null); later shots are ~62-70% crops biased to the upper
+/// third, where faces usually are. Same fraction on both axes, so the
+/// source's aspect ratio is kept.
+CropRect? virtualShotCrop(int shotIndex, int sceneIndex, {required bool portrait}) {
+  if (shotIndex <= 0) return null;
+  const sizes = [0.66, 0.62, 0.70];
+  final size = sizes[(shotIndex + sceneIndex) % sizes.length];
+  final free = 1 - size;
+  // Horizontal placement: centre, left third, right third (narrower spread
+  // in portrait, where the subject is usually centred).
+  const hx = [0.5, 0.15, 0.85];
+  var fx = hx[(shotIndex - 1 + sceneIndex) % hx.length];
+  if (portrait) fx = 0.5 + (fx - 0.5) * 0.6;
+  const vy = [0.3, 0.2, 0.4];
+  final fy = vy[(shotIndex + sceneIndex * 2) % vy.length];
+  double r(double v) => double.parse(v.toStringAsFixed(4));
+  return CropRect(r(free * fx), r(free * fy), size, size);
+}
 
 /// Scene length: narration + padding, at least [kMinSceneSec], or the user's
 /// override when it is longer (narration is never cut).
@@ -121,19 +201,59 @@ List<CaptionCue> allocateCaptionTiming(List<String> chunks, double startOffset, 
   return cues;
 }
 
+final _ws = RegExp(r'\s+');
+
+/// Words of a caption chunk, split on whitespace (shared with the karaoke
+/// caption renderer so word indices match).
+List<String> captionWords(String chunk) {
+  final t = chunk.trim();
+  return t.isEmpty ? const [] : t.split(_ws);
+}
+
+/// Splits one caption [cue] into per-word cues for karaoke highlighting:
+/// time is shared in proportion to each word's length (min weight 1); cues
+/// are contiguous and exactly cover [cue.start, cue.end].
+List<CaptionCue> wordCues(String chunk, CaptionCue cue) {
+  final words = captionWords(chunk);
+  if (words.isEmpty || cue.end <= cue.start) return const [];
+  final weights = words.map((w) => max(1, w.runes.length)).toList();
+  final total = weights.fold<int>(0, (a, b) => a + b);
+  final span = cue.end - cue.start;
+  final out = <CaptionCue>[];
+  var t = cue.start;
+  var acc = 0;
+  for (var i = 0; i < words.length; i++) {
+    acc += weights[i];
+    final end = i == words.length - 1 ? cue.end : cue.start + span * acc / total;
+    out.add(CaptionCue(words[i], t, end));
+    t = end;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ commands
+
+/// Smoothstep easing of the zoompan output frame index, 0 → 1.
+String _ease(int n) => '(on/$n)*(on/$n)*(3-2*on/$n)';
 
 String _zoompan(KenBurns motion, int frames, int w, int h) {
   final n = max(1, frames - 1);
+  final e = _ease(n);
+  const cx = 'iw/2-(iw/zoom/2)', cy = 'ih/2-(ih/zoom/2)';
   final (z, x, y) = switch (motion) {
-    KenBurns.zoomIn => ('1+0.15*on/$n', 'iw/2-(iw/zoom/2)', 'ih/2-(ih/zoom/2)'),
-    KenBurns.zoomOut => ('1.15-0.15*on/$n', 'iw/2-(iw/zoom/2)', 'ih/2-(ih/zoom/2)'),
-    KenBurns.panRight => ('1.12', '(iw-iw/zoom)*on/$n', 'ih/2-(ih/zoom/2)'),
-    KenBurns.panLeft => ('1.12', '(iw-iw/zoom)*(1-on/$n)', 'ih/2-(ih/zoom/2)'),
+    KenBurns.zoomIn => ('1+0.18*$e', cx, cy),
+    KenBurns.zoomOut => ('1.18-0.18*$e', cx, cy),
+    KenBurns.panRight => ('1.15', '(iw-iw/zoom)*$e', cy),
+    KenBurns.panLeft => ('1.15', '(iw-iw/zoom)*(1-$e)', cy),
+    KenBurns.panUp => ('1.15', cx, '(ih-ih/zoom)*(1-$e)'),
+    KenBurns.panDown => ('1.15', cx, '(ih-ih/zoom)*$e'),
     KenBurns.still => ('1', '0', '0'),
   };
   return "zoompan=z='$z':x='$x':y='$y':d=$frames:s=${w}x$h:fps=$kFps";
 }
+
+/// Source upscale before zoompan (reduces its integer-position jitter).
+double zoompanUpscale(int width, int height) => max(width, height) <= 1280 ? 2.0 : 1.5;
 
 /// Overlay placement of a caption image within the frame.
 String captionY(String position, int frameHeight) => switch (position) {
@@ -142,27 +262,36 @@ String captionY(String position, int frameHeight) => switch (position) {
   _ => 'H-h-${(frameHeight * 0.09).round()}',
 };
 
-/// Builds one scene clip: Ken Burns motion over the still image, captions
-/// overlaid as pre-rendered PNGs, narration delayed by [kLeadIn], fades.
+/// Builds one scene clip from one or more camera [shots] (stills with
+/// eased Ken Burns motion, crossfaded by [kShotXfade]), an optional
+/// cinematic grade, captions overlaid as pre-rendered PNGs, narration
+/// delayed by [kLeadIn], and a short fade in/out.
 ///
-/// [audioPath] may be null (silent scene). [captions] pairs PNG paths with
-/// cue times relative to the clip start.
+/// Input order: shots `0..n-1`, audio `n` (narration or silence), captions
+/// `n+1...`. [audioPath] may be null (silent scene). [captions] pairs PNG
+/// paths with cue times relative to the clip start. Shot durations should
+/// come from [shotDurations] so the chain lasts [duration].
 List<String> sceneClip({
-  required String imagePath,
+  required List<ShotInput> shots,
   required String? audioPath,
   required String outPath,
   required int width,
   required int height,
   required double duration,
-  KenBurns motion = KenBurns.zoomIn,
   double narrationVolume = 1.0,
   List<(String png, CaptionCue cue)> captions = const [],
   String captionPosition = 'bottom',
+  bool cinematic = true,
 }) {
-  final frames = max(1, (duration * kFps).round());
-  final bigW = (width * 1.2).round() ~/ 2 * 2;
-  final bigH = (height * 1.2).round() ~/ 2 * 2;
-  final args = <String>['-hide_banner', '-y', '-i', imagePath];
+  if (shots.isEmpty) throw ArgumentError('sceneClip needs at least one shot');
+  final up = zoompanUpscale(width, height);
+  final bigW = (width * up).round() ~/ 2 * 2;
+  final bigH = (height * up).round() ~/ 2 * 2;
+  final args = <String>['-hide_banner', '-y'];
+  for (final s in shots) {
+    args.addAll(['-i', s.imagePath]);
+  }
+  final audioIndex = shots.length;
   if (audioPath != null) {
     args.addAll(['-i', audioPath]);
   } else {
@@ -172,16 +301,41 @@ List<String> sceneClip({
     args.addAll(['-i', c.$1]);
   }
 
-  final f = StringBuffer()
-    ..write('[0:v]scale=$bigW:$bigH:force_original_aspect_ratio=increase,crop=$bigW:$bigH,setsar=1,')
-    ..write(_zoompan(motion, frames, width, height))
-    ..write('[v0]');
-  var last = 'v0';
+  final f = StringBuffer();
+  for (var i = 0; i < shots.length; i++) {
+    final s = shots[i];
+    // A single shot lasts the whole clip; frames are rounded up so xfade
+    // offsets never exceed an input's length.
+    final shotSec = shots.length == 1 ? max(s.duration, duration) : s.duration;
+    final frames = max(1, (shotSec * kFps).ceil());
+    final c = s.crop;
+    if (i > 0) f.write(';');
+    f.write('[$i:v]');
+    if (c != null) {
+      f.write('crop=w=iw*${_f(c.w)}:h=ih*${_f(c.h)}:x=iw*${_f(c.x)}:y=ih*${_f(c.y)},');
+    }
+    f
+      ..write('scale=$bigW:$bigH:force_original_aspect_ratio=increase,crop=$bigW:$bigH,setsar=1,')
+      ..write(_zoompan(s.motion, frames, width, height))
+      ..write(',setsar=1[s$i]');
+  }
+  var last = 's0';
+  var offset = 0.0;
+  for (var i = 1; i < shots.length; i++) {
+    offset += shots[i - 1].duration - kShotXfade;
+    final label = 'x$i';
+    f.write(';[$last][s$i]xfade=transition=fade:duration=${_f(kShotXfade)}:offset=${_f(offset)}[$label]');
+    last = label;
+  }
+  if (cinematic) {
+    f.write(';[$last]eq=saturation=1.08:contrast=1.03,vignette=angle=PI/5[g]');
+    last = 'g';
+  }
   for (var i = 0; i < captions.length; i++) {
     final cue = captions[i].$2;
-    final label = 'v${i + 1}';
+    final label = 'c$i';
     f.write(
-      ";[$last][${i + 2}:v]overlay=x=(W-w)/2:y=${captionY(captionPosition, height)}"
+      ";[$last][${audioIndex + 1 + i}:v]overlay=x=(W-w)/2:y=${captionY(captionPosition, height)}"
       ":enable='between(t,${_f(cue.start)},${_f(cue.end)})'[$label]",
     );
     last = label;
@@ -190,7 +344,7 @@ List<String> sceneClip({
   f.write(';[$last]fade=t=in:st=0:d=$kFade,fade=t=out:st=${_f(fadeOut)}:d=$kFade,format=yuv420p[vout]');
   final delayMs = (kLeadIn * 1000).round();
   f.write(
-    ';[1:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=delays=$delayMs:all=1,'
+    ';[$audioIndex:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=delays=$delayMs:all=1,'
     'volume=${narrationVolume.toStringAsFixed(2)},apad,atrim=0:${_f(duration)},asetpts=N/SR/TB[aout]',
   );
 

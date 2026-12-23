@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -26,8 +27,10 @@ import 'music_library.dart';
 import 'srt.dart';
 import 'text_card_renderer.dart';
 
-/// Image-based ("fallback") video pipeline:
-///   images → voice → per-scene clips → merge (+music) → finish (thumb, SRT).
+/// Image-based video pipeline:
+///   voice → character portraits → scene pictures (shot 1 of every scene,
+///   then extra camera shots) → per-scene multi-shot clips → merge (+music)
+///   → finish (thumb, SRT).
 ///
 /// Every generated asset is recorded on its Scene row, so a render that was
 /// interrupted (app closed / killed) resumes and skips finished work.
@@ -124,24 +127,38 @@ class RenderService {
       if (scenes.isEmpty) throw AppException(AppErrorKind.badOutput, 'project has no scenes');
       final memory = await _storyMemory(project);
 
-      // 1. Images ---------------------------------------------------------
-      await progress('images', 0.0);
-      ImageGenProvider? imageProvider = await ref.read(providerRegistryProvider).activeImage();
-      for (var i = 0; i < scenes.length; i++) {
-        _checkCancel(projectId);
-        final disabled = await _ensureImage(project, scenes[i], i, w, h, memory, imageProvider);
-        if (disabled) imageProvider = null; // quota/auth: stop asking this run
-        await progress('images', 0.35 * (i + 1) / scenes.length);
-      }
-
-      // 2. Voice ----------------------------------------------------------
+      // 1. Voice (first, so scene lengths are known when planning shots) --
+      await progress('voice', 0.0);
       final tts = await ref.read(providerRegistryProvider).activeTts();
       await _invalidateAudioIfVoiceChanged(project, tts, rs);
       var fresh = await _repo.scenes(projectId);
       for (var i = 0; i < fresh.length; i++) {
         _checkCancel(projectId);
         await _ensureAudio(project, fresh[i], tts, rs);
-        await progress('voice', 0.35 + 0.25 * (i + 1) / fresh.length);
+        await progress('voice', 0.2 * (i + 1) / fresh.length);
+      }
+
+      // 2. Pictures -------------------------------------------------------
+      // Character portraits first, then the first shot of EVERY scene, then
+      // extra shots — so a limited daily quota covers all scenes first.
+      await progress('images', 0.2);
+      ImageGenProvider? imageProvider = await ref.read(providerRegistryProvider).activeImage();
+      final (refs, refsDisabled) = await _ensureCharacterRefs(project, memory, imageProvider);
+      if (refsDisabled) imageProvider = null;
+      fresh = await _repo.scenes(projectId);
+      for (var i = 0; i < fresh.length; i++) {
+        _checkCancel(projectId);
+        final disabled = await _ensureImage(project, fresh[i], i, w, h, memory, imageProvider, refs);
+        if (disabled) imageProvider = null; // quota/auth: stop asking this run
+        await progress('images', 0.2 + 0.25 * (i + 1) / fresh.length);
+      }
+      fresh = await _repo.scenes(projectId);
+      for (var i = 0; i < fresh.length; i++) {
+        _checkCancel(projectId);
+        if (imageProvider == null) break;
+        final disabled = await _ensureExtraShots(project, fresh[i], i, w, h, memory, imageProvider, refs);
+        if (disabled) imageProvider = null;
+        await progress('images', 0.45 + 0.15 * (i + 1) / fresh.length);
       }
 
       // 3. Clips ----------------------------------------------------------
@@ -297,26 +314,168 @@ class RenderService {
 
   static String _short(String s) => s.length > 600 ? s.substring(s.length - 600) : s;
 
+  /// Characters/style for picture prompts: the series memory, or — for a
+  /// single story or reel — the memory written with this project's script.
   Future<StoryMemory?> _storyMemory(Project project) async {
-    if (project.storyId == null) return null;
-    final story = await ref.read(storyRepoProvider).getStory(project.storyId!);
-    return story == null ? null : StoryMemory.decode(story.memoryJson);
+    final scriptMemory = GeneratedScript.decode(project.scriptJson)?.memory;
+    if (project.storyId != null) {
+      final story = await ref.read(storyRepoProvider).getStory(project.storyId!);
+      if (story != null) {
+        final m = StoryMemory.decode(story.memoryJson);
+        if (m.characters.isNotEmpty || scriptMemory == null) return m;
+      }
+    }
+    return scriptMemory;
   }
 
-  /// Builds the image prompt with visual-consistency context from the story.
+  /// Camera-shot prompts for a scene: the script's shots, or shots derived
+  /// from the scene's visual description.
   @visibleForTesting
-  static String buildImagePrompt(Scene scene, StoryMemory? memory) {
-    final parts = <String>[scene.visualPrompt.isNotEmpty ? scene.visualPrompt : scene.narration];
-    if (memory != null) {
-      if (memory.visualStyle.isNotEmpty) parts.add('Style: ${memory.visualStyle}');
-      final text = '${scene.visualPrompt} ${scene.narration}'.toLowerCase();
-      final chars = memory.characters
-          .where((c) => c.appearance.isNotEmpty && text.contains(c.name.toLowerCase()))
-          .toList();
-      if (chars.isNotEmpty) parts.add('Characters: ${chars.map((c) => '${c.name}: ${c.appearance}').join('; ')}');
-      if (memory.setting.isNotEmpty) parts.add('Setting: ${memory.setting}');
+  static List<String> shotPrompts(Scene scene) {
+    final shots = decodeStringList(scene.shotsJson);
+    if (shots.isNotEmpty) return shots;
+    final base = scene.visualPrompt.isNotEmpty ? scene.visualPrompt : scene.narration;
+    return [
+      'Wide shot: $base',
+      'Medium shot, the characters in action: $base',
+      "Close-up on the main character's face and expression: $base",
+    ];
+  }
+
+  /// Number of shots in a scene's clip (real pictures + virtual crops).
+  static int plannedShotCount(Scene scene) {
+    final dur = cmd.sceneDuration(scene.audioDurationSec ?? 0, overrideSec: scene.durationOverrideSec);
+    final wanted = dur < 5 ? 1 : (dur < 9 ? 2 : 3);
+    return cmd.shotDurations(dur, wanted).length;
+  }
+
+  /// Characters visible in a scene: those the script lists for it, plus any
+  /// whose name appears in the scene text.
+  @visibleForTesting
+  static List<Character> sceneCharacters(Scene scene, StoryMemory? memory) {
+    if (memory == null) return const [];
+    final listed = decodeStringList(scene.charactersJson).map((n) => n.toLowerCase()).toSet();
+    final text = '${scene.visualPrompt} ${scene.narration} ${scene.shotsJson}'.toLowerCase();
+    return memory.characters
+        .where((c) => listed.contains(c.name.toLowerCase()) || text.contains(c.name.toLowerCase()))
+        .toList();
+  }
+
+  /// Builds one picture prompt with visual-consistency context. [refNames]
+  /// are the characters whose reference portraits are attached, in order.
+  @visibleForTesting
+  static String buildImagePrompt(
+    String shot,
+    StoryMemory? memory, {
+    List<Character> characters = const [],
+    List<String> refNames = const [],
+  }) {
+    final parts = <String>[];
+    if (refNames.isNotEmpty) {
+      final which = [for (var i = 0; i < refNames.length; i++) 'image $i is ${refNames[i]}'].join(', ');
+      parts.add('Reference images: $which. Keep each character\'s face, hair, skin tone and clothes exactly as in '
+          'their reference image');
     }
+    parts.add(shot);
+    if (memory != null && memory.visualStyle.isNotEmpty) parts.add('Style: ${memory.visualStyle}');
+    final described = characters.where((c) => c.appearance.isNotEmpty).toList();
+    if (described.isNotEmpty) {
+      parts.add('Characters: ${described.map((c) => '${c.name}: ${c.appearance}').join('; ')}');
+    }
+    if (memory != null && memory.setting.isNotEmpty) parts.add('Setting: ${memory.setting}');
+    parts.add('expressive faces, natural poses, cinematic composition, rich detail');
     return '${parts.join('. ')}, no text, no letters, no watermark';
+  }
+
+  /// Portrait prompt for a character's reference picture.
+  @visibleForTesting
+  static String characterPortraitPrompt(Character c, StoryMemory memory) => [
+    'Character reference portrait of ${c.name}: ${c.appearance}',
+    'upper body, facing the viewer, friendly natural expression, plain soft light background',
+    if (memory.visualStyle.isNotEmpty) 'Style: ${memory.visualStyle}',
+    'single person, centered, no text, no letters, no watermark',
+  ].join('. ');
+
+  /// FNV-1a: stable across app runs (String.hashCode is not guaranteed).
+  static int _stableHash(String s) {
+    var h = 0x811c9dc5;
+    for (final u in s.codeUnits) {
+      h ^= u;
+      h = (h * 0x01000193) & 0xffffffff;
+    }
+    return h & 0x7fffffff;
+  }
+
+  Directory _charactersDir(Project project) => project.storyId != null
+      ? Directory(p.join(_paths.root.path, 'stories', project.storyId!, 'characters'))
+      : Directory(p.join(_paths.projectDir(project.id).path, 'images', 'characters'));
+
+  /// Draws (once, then cached) a reference portrait for each main character.
+  /// Returns the portraits by lowercase name, and whether the provider hit a
+  /// quota/auth error.
+  Future<(Map<String, Uint8List>, bool)> _ensureCharacterRefs(
+    Project project,
+    StoryMemory? memory,
+    ImageGenProvider? provider,
+  ) async {
+    final refs = <String, Uint8List>{};
+    if (provider == null || provider.maxReferenceImages == 0 || memory == null) return (refs, false);
+    final dir = _charactersDir(project);
+    await dir.create(recursive: true);
+    for (final c in memory.characters.where((c) => c.appearance.isNotEmpty).take(6)) {
+      final key = _stableHash('${provider.id}|${c.name}|${c.appearance}|${memory.visualStyle}');
+      final file = File(p.join(dir.path, 'char_$key.png'));
+      if (file.existsSync()) {
+        refs[c.name.toLowerCase()] = await file.readAsBytes();
+        continue;
+      }
+      try {
+        final bytes = await provider.generateImage(
+          ImageRequest(prompt: characterPortraitPrompt(c, memory), width: 512, height: 512, seed: key),
+        );
+        final png = await normalizeImageToPng(bytes, maxSide: provider.maxReferenceSide);
+        await file.writeAsBytes(png, flush: true);
+        refs[c.name.toLowerCase()] = png;
+      } catch (e) {
+        final ex = AppException.from(e);
+        debugPrint('Character portrait failed (${c.name}): $ex');
+        if (ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth) return (refs, true);
+      }
+    }
+    return (refs, false);
+  }
+
+  /// Picture request for one shot of a scene, with matching references.
+  ImageRequest _shotRequest(
+    Project project,
+    Scene scene,
+    int index,
+    int shot,
+    int w,
+    int h,
+    StoryMemory? memory,
+    ImageGenProvider provider,
+    Map<String, Uint8List> refs,
+  ) {
+    final prompts = shotPrompts(scene);
+    final chars = sceneCharacters(scene, memory);
+    final withRef = chars
+        .where((c) => refs.containsKey(c.name.toLowerCase()))
+        .take(provider.maxReferenceImages)
+        .toList();
+    final (rw, rh) = provider.requestSize(w, h);
+    return ImageRequest(
+      prompt: buildImagePrompt(
+        prompts[min(shot, prompts.length - 1)],
+        memory,
+        characters: chars,
+        refNames: withRef.map((c) => c.name).toList(),
+      ),
+      width: rw,
+      height: rh,
+      seed: _stableHash('${project.id}|$index|$shot'),
+      referenceImages: withRef.map((c) => refs[c.name.toLowerCase()]!).toList(),
+    );
   }
 
   /// Ensures the scene has a picture. Returns true when the provider hit a
@@ -328,23 +487,22 @@ class RenderService {
     int w,
     int h,
     StoryMemory? memory,
-    ImageGenProvider? provider, {
+    ImageGenProvider? provider,
+    Map<String, Uint8List> refs, {
     bool force = false,
   }) async {
     final existing = scene.imagePath;
     final done = scene.imageStatus == 'done' || scene.imageStatus == 'fallback';
-    if (!force && done && existing != null && File(existing).existsSync()) return false;
+    // A text card from an earlier render is retried once a picture service
+    // is connected.
+    final retryCard = scene.imageSource == 'text_card' && provider != null;
+    if (!force && !retryCard && done && existing != null && File(existing).existsSync()) return false;
 
     final dir = await _paths.ensure(project.id, 'images');
     final out = p.join(dir.path, 'scene_${scene.id}.png');
     var disable = false;
     if (provider != null) {
-      final request = ImageRequest(
-        prompt: buildImagePrompt(scene, memory),
-        width: w,
-        height: h,
-        seed: (project.id.hashCode + index) & 0x7fffffff,
-      );
+      final request = _shotRequest(project, scene, index, 0, w, h, memory, provider, refs);
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
           final bytes = await provider.generateImage(request);
@@ -356,6 +514,7 @@ class RenderService {
               imagePath: Value(out),
               imageStatus: const Value('done'),
               imageSource: const Value('ai'),
+              shotImagesJson: force ? const Value('[]') : const Value.absent(),
               clipStatus: const Value('pending'),
               lastError: const Value(null),
             ),
@@ -389,11 +548,71 @@ class RenderService {
         imagePath: Value(out),
         imageStatus: const Value('fallback'),
         imageSource: const Value('text_card'),
+        shotImagesJson: const Value('[]'),
         clipStatus: const Value('pending'),
         lastError: Value(provider != null ? 'image_provider_failed_fallback' : null),
       ),
     );
     return disable;
+  }
+
+  /// Draws pictures for shots 2..n of an AI-pictured scene. Missing shots are
+  /// later filled with crops of shot 1. Returns true on quota/auth errors.
+  Future<bool> _ensureExtraShots(
+    Project project,
+    Scene scene,
+    int index,
+    int w,
+    int h,
+    StoryMemory? memory,
+    ImageGenProvider provider,
+    Map<String, Uint8List> refs,
+  ) async {
+    if (scene.imageSource != 'ai' || scene.imageStatus != 'done') return false;
+    final wanted = min(plannedShotCount(scene), shotPrompts(scene).length);
+    if (wanted <= 1) return false;
+    final paths = _shotPaths(scene);
+    while (paths.length < wanted - 1) {
+      paths.add('');
+    }
+    final dir = await _paths.ensure(project.id, 'images');
+    var changed = false;
+    var disable = false;
+    for (var k = 1; k < wanted; k++) {
+      if (paths[k - 1].isNotEmpty && File(paths[k - 1]).existsSync()) continue;
+      try {
+        final bytes = await provider.generateImage(_shotRequest(project, scene, index, k, w, h, memory, provider, refs));
+        final png = await normalizeImageToPng(bytes, maxSide: max(w, h) * 2);
+        final out = p.join(dir.path, 'scene_${scene.id}_shot$k.png');
+        await File(out).writeAsBytes(png, flush: true);
+        paths[k - 1] = out;
+        changed = true;
+      } catch (e) {
+        final ex = AppException.from(e);
+        debugPrint('Extra shot failed (scene ${index + 1}, shot ${k + 1}): $ex');
+        if (ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth) {
+          disable = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      await _repo.updateScene(
+        scene.id,
+        ScenesCompanion(shotImagesJson: Value(jsonEncode(paths)), clipStatus: const Value('pending')),
+      );
+    }
+    return disable;
+  }
+
+  /// Stored extra-shot paths (index k-1 = shot k); '' marks a missing shot.
+  static List<String> _shotPaths(Scene scene) {
+    try {
+      final v = jsonDecode(scene.shotImagesJson);
+      return v is List ? v.map((e) => '$e').toList() : <String>[];
+    } catch (_) {
+      return <String>[];
+    }
   }
 
   /// First clause of the narration, at most ~7 words, for the text card centre.
@@ -521,6 +740,9 @@ class RenderService {
   }
 
   String _clipSignature(RenderSettings rs, int w, int h) => [
+    'v2',
+    rs.captionStyle,
+    rs.cinematic,
     w,
     h,
     rs.subtitles,
@@ -563,26 +785,38 @@ class RenderService {
       final work = await _paths.ensure(project.id, 'work');
       final cues = _sceneCues(scene, w, h, rs);
       for (var k = 0; k < cues.length; k++) {
-        final png = p.join(work.path, 'cap_${scene.id}_$k.png');
-        await File(png)
-            .writeAsBytes(await renderCaptionPng(cues[k].text, frameWidth: w, frameHeight: h, scale: rs.subtitleScale));
-        captions.add((png, cues[k]));
+        final words = rs.captionStyle == 'karaoke' ? cmd.wordCues(cues[k].text, cues[k]) : const <CaptionCue>[];
+        if (words.length > 1) {
+          // One picture per spoken word: the whole line, that word lit up.
+          for (var wi = 0; wi < words.length; wi++) {
+            final png = p.join(work.path, 'cap_${scene.id}_${k}_$wi.png');
+            await File(png).writeAsBytes(
+              await renderKaraokeCaptionPng(cues[k].text, wi, frameWidth: w, frameHeight: h, scale: rs.subtitleScale),
+            );
+            captions.add((png, words[wi]));
+          }
+        } else {
+          final png = p.join(work.path, 'cap_${scene.id}_$k.png');
+          await File(png)
+              .writeAsBytes(await renderCaptionPng(cues[k].text, frameWidth: w, frameHeight: h, scale: rs.subtitleScale));
+          captions.add((png, cues[k]));
+        }
       }
     }
     final dir = await _paths.ensure(project.id, 'clips');
     final out = p.join(dir.path, 'scene_${scene.id}.mp4');
     await _ffmpeg.run(
       cmd.sceneClip(
-        imagePath: image,
+        shots: buildShots(scene, index, image, duration, portrait: h > w),
         audioPath: (audio != null && File(audio).existsSync()) ? audio : null,
         outPath: out,
         width: w,
         height: h,
         duration: duration,
-        motion: scene.imageSource == 'text_card' ? cmd.KenBurns.still : cmd.kenBurnsFor(index),
         narrationVolume: rs.narrationVolume,
         captions: captions,
         captionPosition: rs.subtitlePosition,
+        cinematic: rs.cinematic && scene.imageSource != 'text_card',
       ),
     );
     for (final c in captions) {
@@ -592,6 +826,32 @@ class RenderService {
     }
     await _repo.updateScene(scene.id, ScenesCompanion(clipPath: Value(out), clipStatus: const Value('done')));
     return out;
+  }
+
+  /// Shots of a scene clip: real pictures where drawn, otherwise "virtual"
+  /// close-ups cropped from the first picture. Text cards stay still.
+  @visibleForTesting
+  static List<cmd.ShotInput> buildShots(Scene scene, int index, String image, double duration, {required bool portrait}) {
+    if (scene.imageSource == 'text_card') {
+      return [cmd.ShotInput(imagePath: image, duration: duration, motion: cmd.KenBurns.still)];
+    }
+    final durations = cmd.shotDurations(duration, plannedShotCount(scene));
+    final extra = _shotPaths(scene);
+    final prompts = shotPrompts(scene);
+    return [
+      for (var k = 0; k < durations.length; k++)
+        () {
+          final drawn = k > 0 && k - 1 < extra.length && extra[k - 1].isNotEmpty && File(extra[k - 1]).existsSync();
+          final crop = (k == 0 || drawn) ? null : cmd.virtualShotCrop(k, index, portrait: portrait);
+          final closeUp = crop != null || (k < prompts.length && prompts[k].toLowerCase().contains('close'));
+          return cmd.ShotInput(
+            imagePath: drawn ? extra[k - 1] : image,
+            duration: durations[k],
+            motion: cmd.motionForShot(index, k, closeUp: closeUp),
+            crop: crop,
+          );
+        }(),
+    ];
   }
 
   /// Subtitle cues for the whole video, offset by intro and scene order.
@@ -621,7 +881,14 @@ class RenderService {
     final (project, scene, index) = await _load(projectId, sceneId);
     final (w, h) = AspectRatioOption.fromCode(project.aspect).size(project.quality);
     final provider = await ref.read(providerRegistryProvider).activeImage();
-    await _ensureImage(project, scene, index, w, h, await _storyMemory(project), provider, force: true);
+    final memory = await _storyMemory(project);
+    final (refs, disabled) = await _ensureCharacterRefs(project, memory, provider);
+    final usable = disabled ? null : provider;
+    await _ensureImage(project, scene, index, w, h, memory, usable, refs, force: true);
+    if (usable != null) {
+      final (_, updated, _) = await _load(projectId, sceneId);
+      await _ensureExtraShots(project, updated, index, w, h, memory, usable, refs);
+    }
   }
 
   /// Uses a picture chosen by the user for a scene.
@@ -638,6 +905,7 @@ class RenderService {
         imagePath: Value(out),
         imageStatus: const Value('done'),
         imageSource: const Value('user'),
+        shotImagesJson: const Value('[]'),
         clipStatus: const Value('pending'),
         lastError: const Value(null),
       ),
@@ -686,11 +954,19 @@ class RenderService {
     final rs = RenderSettings.decode(project.renderJson, settings);
     final (w, h) = AspectRatioOption.fromCode(project.aspect).size(project.quality);
     final registry = ref.read(providerRegistryProvider);
-    await _ensureImage(project, scene, index, w, h, await _storyMemory(project), await registry.activeImage());
     final tts = await registry.activeTts();
     await _invalidateAudioIfVoiceChanged(project, tts, rs);
     (project, scene, index) = await _load(projectId, sceneId);
     await _ensureAudio(project, scene, tts, rs);
+    final memory = await _storyMemory(project);
+    final provider = await registry.activeImage();
+    final (refs, disabled) = await _ensureCharacterRefs(project, memory, provider);
+    (project, scene, index) = await _load(projectId, sceneId);
+    final disabled2 = await _ensureImage(project, scene, index, w, h, memory, disabled ? null : provider, refs);
+    if (!disabled && !disabled2 && provider != null) {
+      (project, scene, index) = await _load(projectId, sceneId);
+      await _ensureExtraShots(project, scene, index, w, h, memory, provider, refs);
+    }
     await _invalidateClipsIfSettingsChanged(project, rs, w, h);
     (project, scene, index) = await _load(projectId, sceneId);
     return _ensureClip(project, scene, index, w, h, rs);

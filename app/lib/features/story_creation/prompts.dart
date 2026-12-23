@@ -90,6 +90,8 @@ const scriptJsonSchema = '''{
       "narration": "string — EXACT words the narrator speaks, in the story language; dialogue is woven in (e.g. Rahim said, \\"...\\")",
       "dialogue": [{"speaker": "string", "line": "string"}],
       "visual": "string — ENGLISH image prompt: who/what/where, characters' fixed appearance, art style, lighting, camera; no text or letters in the image",
+      "characters": ["string — names (exactly as in memory.characters) of the characters visible in this scene"],
+      "shots": ["string — 1 to 3 ENGLISH camera shots that show the ACTION of this scene in order, e.g. 'wide shot: ...', 'medium shot: ...', 'close-up: ...'; each self-contained with the character's appearance, at most 40 words; vary framing"],
       "caption": "string — very short on-screen text in the story language, or empty",
       "sfx": "string — optional sound effect idea"
     }
@@ -116,7 +118,9 @@ Rules:
 - For religious or educational topics: be respectful and factual; never invent quotations, verses, hadith or statistics. If unsure, speak generally.
 - Never promise views, followers, income or other results.
 - "narration" is the only text that will be spoken aloud, so it must be complete and natural to listen to.
-- "visual" prompts are ALWAYS in English and must be self-contained (repeat each character's fixed appearance every time).''';
+- "visual" and "shots" prompts are ALWAYS in English and must be self-contained (repeat each character's fixed appearance every time).
+- Make every scene visually alive: show characters DOING something (walking, cooking, laughing, pointing), with clear facial expressions; vary camera framing between wide, medium and close-up.
+- Use 1 shot for very short scenes, 2 for normal scenes, 3 for long scenes.''';
 
 String _optionLines(ScriptRequest r) {
   final lines = <String>[];

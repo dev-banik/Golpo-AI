@@ -190,20 +190,38 @@ class ProjectRepository {
       final keep = <String>{};
       for (var i = 0; i < script.scenes.length; i++) {
         final s = script.scenes[i];
-        final match = old.where((o) => o.narration == s.narration && o.visualPrompt == s.visual && !keep.contains(o.id)).firstOrNull;
+        final shotsJson = jsonEncode(s.shots);
+        final charsJson = jsonEncode(s.characters);
+        final match = old
+            .where((o) =>
+                o.narration == s.narration &&
+                o.visualPrompt == s.visual &&
+                o.shotsJson == shotsJson &&
+                !keep.contains(o.id))
+            .firstOrNull;
         if (match != null) {
           keep.add(match.id);
-          await (db.update(db.scenes)..where((x) => x.id.equals(match.id)))
-              .write(ScenesCompanion(position: Value(i), caption: Value(s.caption), clipStatus: const Value('pending')));
+          await (db.update(db.scenes)..where((x) => x.id.equals(match.id))).write(ScenesCompanion(
+                position: Value(i),
+                caption: Value(s.caption),
+                charactersJson: Value(charsJson),
+                clipStatus: const Value('pending'),
+              ));
         } else {
           final sameText = old.where((o) => o.narration == s.narration && !keep.contains(o.id)).firstOrNull;
           if (sameText != null) {
             // Narration unchanged but visual changed: keep voice, redo picture.
+            // If the user rewrote the visual but the AI's shots are unchanged,
+            // the old shots no longer match: drop them so the new visual wins.
+            final visualEdited = sameText.visualPrompt != s.visual && sameText.shotsJson == shotsJson;
             keep.add(sameText.id);
             await (db.update(db.scenes)..where((x) => x.id.equals(sameText.id))).write(ScenesCompanion(
               position: Value(i),
               visualPrompt: Value(s.visual),
               caption: Value(s.caption),
+              shotsJson: Value(visualEdited ? '[]' : shotsJson),
+              charactersJson: Value(charsJson),
+              shotImagesJson: const Value('[]'),
               imageStatus: sameText.imageSource == 'user' ? const Value.absent() : const Value('pending'),
               clipStatus: const Value('pending'),
             ));
@@ -217,6 +235,8 @@ class ProjectRepository {
                 dialogueJson: Value(jsonEncode(s.dialogue.map((d) => d.toJson()).toList())),
                 visualPrompt: Value(s.visual),
                 caption: Value(s.caption),
+                shotsJson: Value(shotsJson),
+                charactersJson: Value(charsJson),
               ));
         }
       }
@@ -271,6 +291,8 @@ class ProjectRepository {
               visual: r.visualPrompt,
               caption: r.caption,
               dialogue: ((jsonDecode(r.dialogueJson) as List?) ?? []).whereType<Map>().map(DialogueLine.fromJson).toList(),
+              shots: decodeStringList(r.shotsJson),
+              characters: decodeStringList(r.charactersJson),
             ))
         .toList();
     await update(projectId, ProjectsCompanion(scriptJson: Value(script.encode())));
@@ -349,5 +371,16 @@ class ProjectRepository {
     if (status == 'published' || status == 'manual') {
       await setStatus(projectId, ProjectStatus.published);
     }
+  }
+}
+
+/// Decodes a JSON list of strings stored in a text column; [] on bad data.
+List<String> decodeStringList(String? json) {
+  if (json == null || json.isEmpty) return const [];
+  try {
+    final v = jsonDecode(json);
+    return v is List ? v.map((e) => '$e').where((e) => e.trim().isNotEmpty).toList() : const [];
+  } catch (_) {
+    return const [];
   }
 }

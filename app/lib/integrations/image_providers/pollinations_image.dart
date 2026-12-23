@@ -26,6 +26,13 @@ class PollinationsImage extends BaseProvider implements ImageGenProvider {
   ];
 
   @override
+  int get maxReferenceImages => 0;
+  @override
+  int get maxReferenceSide => 512;
+  @override
+  (int, int) requestSize(int width, int height) => (width, height);
+
+  @override
   ProviderCapabilities get capabilities => const ProviderCapabilities(
     aspectRatios: ['9:16', '16:9', '1:1'],
     maxResolution: 1080,

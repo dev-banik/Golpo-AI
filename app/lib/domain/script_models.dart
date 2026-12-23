@@ -19,6 +19,8 @@ class SceneSpec {
     this.visual = '',
     this.caption = '',
     this.sfx = '',
+    this.shots = const [],
+    this.characters = const [],
   });
 
   /// The text that is spoken by the voiceover. Dialogue is woven into it.
@@ -32,12 +34,21 @@ class SceneSpec {
   String caption;
   String sfx;
 
+  /// 1–3 English camera shots for this scene (wide / medium / close-up of the
+  /// action). Empty: the app derives shots from [visual].
+  List<String> shots;
+
+  /// Names (as in memory.characters) of the characters visible in the scene.
+  List<String> characters;
+
   Map<String, dynamic> toJson() => {
         'narration': narration,
         'dialogue': dialogue.map((d) => d.toJson()).toList(),
         'visual': visual,
         'caption': caption,
         'sfx': sfx,
+        if (shots.isNotEmpty) 'shots': shots,
+        if (characters.isNotEmpty) 'characters': characters,
       };
 
   factory SceneSpec.fromJson(Map j) => SceneSpec(
@@ -48,6 +59,8 @@ class SceneSpec {
         visual: _str(j['visual']),
         caption: _str(j['caption']),
         sfx: _str(j['sfx']),
+        shots: _strList(j['shots']).take(3).toList(),
+        characters: _strList(j['characters']),
       );
 }
 

@@ -34,8 +34,15 @@ class GeminiImage extends BaseProvider implements ImageGenProvider {
     maxResolution: 1024,
     free: FreeTier.paid,
     costNote: '~\$0.034 per image (verified 2026-12). Uses the Gemini API key; billing must be enabled.',
-    limitations: ['Not free: each scene picture is charged.'],
+    limitations: ['Not free: each scene picture is charged.', 'Character reference pictures keep faces consistent.'],
   );
+
+  @override
+  int get maxReferenceImages => 3;
+  @override
+  int get maxReferenceSide => 768;
+  @override
+  (int, int) requestSize(int width, int height) => (width, height);
 
   static String aspectFor(int w, int h) {
     final r = w / h;
@@ -56,6 +63,10 @@ class GeminiImage extends BaseProvider implements ImageGenProvider {
           {
             'role': 'user',
             'parts': [
+              for (final ref in request.referenceImages)
+                {
+                  'inlineData': {'mimeType': 'image/png', 'data': base64Encode(ref)},
+                },
               {'text': request.prompt},
             ],
           },

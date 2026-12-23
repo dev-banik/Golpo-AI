@@ -17,7 +17,7 @@ final _renderJobProvider = StreamProvider.autoDispose.family<Job?, String>(
   (ref, id) => ref.watch(projectRepoProvider).watchLatestJob(id),
 );
 
-const renderSteps = ['images', 'voice', 'clips', 'merge', 'finish'];
+const renderSteps = ['voice', 'images', 'clips', 'merge', 'finish'];
 const _stepKeys = {
   'images': 'step_images',
   'voice': 'step_voice',
@@ -48,7 +48,7 @@ class RenderScreen extends ConsumerWidget {
         !completed && !failed && status == 'interrupted' && !ref.read(renderServiceProvider).isRunning(projectId);
     final stepIndex = completed
         ? renderSteps.length
-        : renderSteps.indexOf(job?.step ?? 'images').clamp(0, renderSteps.length - 1);
+        : renderSteps.indexOf(job?.step ?? 'voice').clamp(0, renderSteps.length - 1);
 
     return Scaffold(
       appBar: AppBar(title: Text(project?.title ?? s.t('video'), overflow: TextOverflow.ellipsis)),

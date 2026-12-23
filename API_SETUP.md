@@ -12,7 +12,7 @@ Keys are stored encrypted with an Android Keystore-backed key. They are never sh
 | Purpose | Provider | Cost | Key needed |
 |---|---|---|---|
 | Story writing | **Google Gemini API**, `gemini-3.5-flash-lite` | Free tier (per-project rate limits, shown in AI Studio) | Gemini API key |
-| Pictures | **Cloudflare Workers AI**, flux-1-schnell | 10,000 free "neurons"/day ≈ 170 images/day | Account ID + API token |
+| Pictures | **Cloudflare Workers AI**, FLUX.2 [klein] 4B (character references) | 10,000 free "neurons"/day ≈ 90 pictures/day | Account ID + API token |
 | Voice | **Phone voice** (Android TTS) | Free, offline | none |
 | Voice (optional) | Gemini TTS `gemini-3.8-flash-tts` | Free tier, lists Bangla | same Gemini key |
 
@@ -35,7 +35,13 @@ Notes:
 3. Go to **My Profile → API Tokens → Create Token** and use the **Workers AI** template (permission: Workers AI: Read/Edit).
 4. In GolpoAI, under **ছবি আঁকার AI → Cloudflare**, enter the Account ID and token, then tap Test.
 
-Limitation: flux-1-schnell produces square images, and the app crops them to the video shape.
+The default model is `@cf/black-forest-labs/flux-2-klein-4b`. It accepts up to four reference images, which GolpoAI uses for character portraits so faces and clothes stay the same across scenes.
+
+Pricing per the Cloudflare docs (verified 2026-12-23): 26.05 neurons per 512×512 output tile plus 5.37 per reference-image tile. The free amount is 10,000 neurons per day, reset at 00:00 UTC (06:00 in Bangladesh). The app requests 576×1024 for 9:16 (4 tiles), so with references each picture costs about 110 neurons, about 90 pictures a day.
+
+A 1-minute video uses roughly 15–25 pictures: 2–3 character portraits, one picture per scene, and up to two extra shots per scene. When the day's amount runs out, the remaining extra shots are made by cropping the scene's first picture. Scenes with no picture at all become text cards.
+
+To spend less, set the model field to `@cf/black-forest-labs/flux-1-schnell`. It is cheaper, but it gives square pictures and no character references.
 
 ## 3. Pollinations (pictures, alternative)
 

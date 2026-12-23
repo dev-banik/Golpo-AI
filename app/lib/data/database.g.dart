@@ -2521,6 +2521,42 @@ class $ScenesTable extends Scenes with TableInfo<$ScenesTable, Scene> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _shotsJsonMeta = const VerificationMeta(
+    'shotsJson',
+  );
+  @override
+  late final GeneratedColumn<String> shotsJson = GeneratedColumn<String>(
+    'shots_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _charactersJsonMeta = const VerificationMeta(
+    'charactersJson',
+  );
+  @override
+  late final GeneratedColumn<String> charactersJson = GeneratedColumn<String>(
+    'characters_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _shotImagesJsonMeta = const VerificationMeta(
+    'shotImagesJson',
+  );
+  @override
+  late final GeneratedColumn<String> shotImagesJson = GeneratedColumn<String>(
+    'shot_images_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
   static const VerificationMeta _durationOverrideSecMeta =
       const VerificationMeta('durationOverrideSec');
   @override
@@ -2669,6 +2705,9 @@ class $ScenesTable extends Scenes with TableInfo<$ScenesTable, Scene> {
     dialogueJson,
     visualPrompt,
     caption,
+    shotsJson,
+    charactersJson,
+    shotImagesJson,
     durationOverrideSec,
     imagePath,
     imageStatus,
@@ -2745,6 +2784,30 @@ class $ScenesTable extends Scenes with TableInfo<$ScenesTable, Scene> {
       context.handle(
         _captionMeta,
         caption.isAcceptableOrUnknown(data['caption']!, _captionMeta),
+      );
+    }
+    if (data.containsKey('shots_json')) {
+      context.handle(
+        _shotsJsonMeta,
+        shotsJson.isAcceptableOrUnknown(data['shots_json']!, _shotsJsonMeta),
+      );
+    }
+    if (data.containsKey('characters_json')) {
+      context.handle(
+        _charactersJsonMeta,
+        charactersJson.isAcceptableOrUnknown(
+          data['characters_json']!,
+          _charactersJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('shot_images_json')) {
+      context.handle(
+        _shotImagesJsonMeta,
+        shotImagesJson.isAcceptableOrUnknown(
+          data['shot_images_json']!,
+          _shotImagesJsonMeta,
+        ),
       );
     }
     if (data.containsKey('duration_override_sec')) {
@@ -2874,6 +2937,18 @@ class $ScenesTable extends Scenes with TableInfo<$ScenesTable, Scene> {
         DriftSqlType.string,
         data['${effectivePrefix}caption'],
       )!,
+      shotsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}shots_json'],
+      )!,
+      charactersJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}characters_json'],
+      )!,
+      shotImagesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}shot_images_json'],
+      )!,
       durationOverrideSec: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}duration_override_sec'],
@@ -2940,6 +3015,16 @@ class Scene extends DataClass implements Insertable<Scene> {
   final String visualPrompt;
   final String caption;
 
+  /// v2: English camera-shot prompts (JSON list, 0–3) from the script.
+  final String shotsJson;
+
+  /// v2: names of the characters visible in the scene (JSON list).
+  final String charactersJson;
+
+  /// v2: generated pictures for shots 2..n (JSON list of paths; shot 1 is
+  /// [imagePath]). Empty when only one picture exists.
+  final String shotImagesJson;
+
   /// Optional user-chosen duration override (seconds); null = follow narration.
   final double? durationOverrideSec;
   final String? imagePath;
@@ -2969,6 +3054,9 @@ class Scene extends DataClass implements Insertable<Scene> {
     required this.dialogueJson,
     required this.visualPrompt,
     required this.caption,
+    required this.shotsJson,
+    required this.charactersJson,
+    required this.shotImagesJson,
     this.durationOverrideSec,
     this.imagePath,
     required this.imageStatus,
@@ -2992,6 +3080,9 @@ class Scene extends DataClass implements Insertable<Scene> {
     map['dialogue_json'] = Variable<String>(dialogueJson);
     map['visual_prompt'] = Variable<String>(visualPrompt);
     map['caption'] = Variable<String>(caption);
+    map['shots_json'] = Variable<String>(shotsJson);
+    map['characters_json'] = Variable<String>(charactersJson);
+    map['shot_images_json'] = Variable<String>(shotImagesJson);
     if (!nullToAbsent || durationOverrideSec != null) {
       map['duration_override_sec'] = Variable<double>(durationOverrideSec);
     }
@@ -3032,6 +3123,9 @@ class Scene extends DataClass implements Insertable<Scene> {
       dialogueJson: Value(dialogueJson),
       visualPrompt: Value(visualPrompt),
       caption: Value(caption),
+      shotsJson: Value(shotsJson),
+      charactersJson: Value(charactersJson),
+      shotImagesJson: Value(shotImagesJson),
       durationOverrideSec: durationOverrideSec == null && nullToAbsent
           ? const Value.absent()
           : Value(durationOverrideSec),
@@ -3076,6 +3170,9 @@ class Scene extends DataClass implements Insertable<Scene> {
       dialogueJson: serializer.fromJson<String>(json['dialogueJson']),
       visualPrompt: serializer.fromJson<String>(json['visualPrompt']),
       caption: serializer.fromJson<String>(json['caption']),
+      shotsJson: serializer.fromJson<String>(json['shotsJson']),
+      charactersJson: serializer.fromJson<String>(json['charactersJson']),
+      shotImagesJson: serializer.fromJson<String>(json['shotImagesJson']),
       durationOverrideSec: serializer.fromJson<double?>(
         json['durationOverrideSec'],
       ),
@@ -3103,6 +3200,9 @@ class Scene extends DataClass implements Insertable<Scene> {
       'dialogueJson': serializer.toJson<String>(dialogueJson),
       'visualPrompt': serializer.toJson<String>(visualPrompt),
       'caption': serializer.toJson<String>(caption),
+      'shotsJson': serializer.toJson<String>(shotsJson),
+      'charactersJson': serializer.toJson<String>(charactersJson),
+      'shotImagesJson': serializer.toJson<String>(shotImagesJson),
       'durationOverrideSec': serializer.toJson<double?>(durationOverrideSec),
       'imagePath': serializer.toJson<String?>(imagePath),
       'imageStatus': serializer.toJson<String>(imageStatus),
@@ -3126,6 +3226,9 @@ class Scene extends DataClass implements Insertable<Scene> {
     String? dialogueJson,
     String? visualPrompt,
     String? caption,
+    String? shotsJson,
+    String? charactersJson,
+    String? shotImagesJson,
     Value<double?> durationOverrideSec = const Value.absent(),
     Value<String?> imagePath = const Value.absent(),
     String? imageStatus,
@@ -3146,6 +3249,9 @@ class Scene extends DataClass implements Insertable<Scene> {
     dialogueJson: dialogueJson ?? this.dialogueJson,
     visualPrompt: visualPrompt ?? this.visualPrompt,
     caption: caption ?? this.caption,
+    shotsJson: shotsJson ?? this.shotsJson,
+    charactersJson: charactersJson ?? this.charactersJson,
+    shotImagesJson: shotImagesJson ?? this.shotImagesJson,
     durationOverrideSec: durationOverrideSec.present
         ? durationOverrideSec.value
         : this.durationOverrideSec,
@@ -3176,6 +3282,13 @@ class Scene extends DataClass implements Insertable<Scene> {
           ? data.visualPrompt.value
           : this.visualPrompt,
       caption: data.caption.present ? data.caption.value : this.caption,
+      shotsJson: data.shotsJson.present ? data.shotsJson.value : this.shotsJson,
+      charactersJson: data.charactersJson.present
+          ? data.charactersJson.value
+          : this.charactersJson,
+      shotImagesJson: data.shotImagesJson.present
+          ? data.shotImagesJson.value
+          : this.shotImagesJson,
       durationOverrideSec: data.durationOverrideSec.present
           ? data.durationOverrideSec.value
           : this.durationOverrideSec,
@@ -3215,6 +3328,9 @@ class Scene extends DataClass implements Insertable<Scene> {
           ..write('dialogueJson: $dialogueJson, ')
           ..write('visualPrompt: $visualPrompt, ')
           ..write('caption: $caption, ')
+          ..write('shotsJson: $shotsJson, ')
+          ..write('charactersJson: $charactersJson, ')
+          ..write('shotImagesJson: $shotImagesJson, ')
           ..write('durationOverrideSec: $durationOverrideSec, ')
           ..write('imagePath: $imagePath, ')
           ..write('imageStatus: $imageStatus, ')
@@ -3232,7 +3348,7 @@ class Scene extends DataClass implements Insertable<Scene> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     projectId,
     position,
@@ -3240,6 +3356,9 @@ class Scene extends DataClass implements Insertable<Scene> {
     dialogueJson,
     visualPrompt,
     caption,
+    shotsJson,
+    charactersJson,
+    shotImagesJson,
     durationOverrideSec,
     imagePath,
     imageStatus,
@@ -3252,7 +3371,7 @@ class Scene extends DataClass implements Insertable<Scene> {
     clipStatus,
     aiClipPath,
     lastError,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3264,6 +3383,9 @@ class Scene extends DataClass implements Insertable<Scene> {
           other.dialogueJson == this.dialogueJson &&
           other.visualPrompt == this.visualPrompt &&
           other.caption == this.caption &&
+          other.shotsJson == this.shotsJson &&
+          other.charactersJson == this.charactersJson &&
+          other.shotImagesJson == this.shotImagesJson &&
           other.durationOverrideSec == this.durationOverrideSec &&
           other.imagePath == this.imagePath &&
           other.imageStatus == this.imageStatus &&
@@ -3286,6 +3408,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
   final Value<String> dialogueJson;
   final Value<String> visualPrompt;
   final Value<String> caption;
+  final Value<String> shotsJson;
+  final Value<String> charactersJson;
+  final Value<String> shotImagesJson;
   final Value<double?> durationOverrideSec;
   final Value<String?> imagePath;
   final Value<String> imageStatus;
@@ -3307,6 +3432,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
     this.dialogueJson = const Value.absent(),
     this.visualPrompt = const Value.absent(),
     this.caption = const Value.absent(),
+    this.shotsJson = const Value.absent(),
+    this.charactersJson = const Value.absent(),
+    this.shotImagesJson = const Value.absent(),
     this.durationOverrideSec = const Value.absent(),
     this.imagePath = const Value.absent(),
     this.imageStatus = const Value.absent(),
@@ -3329,6 +3457,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
     this.dialogueJson = const Value.absent(),
     this.visualPrompt = const Value.absent(),
     this.caption = const Value.absent(),
+    this.shotsJson = const Value.absent(),
+    this.charactersJson = const Value.absent(),
+    this.shotImagesJson = const Value.absent(),
     this.durationOverrideSec = const Value.absent(),
     this.imagePath = const Value.absent(),
     this.imageStatus = const Value.absent(),
@@ -3354,6 +3485,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
     Expression<String>? dialogueJson,
     Expression<String>? visualPrompt,
     Expression<String>? caption,
+    Expression<String>? shotsJson,
+    Expression<String>? charactersJson,
+    Expression<String>? shotImagesJson,
     Expression<double>? durationOverrideSec,
     Expression<String>? imagePath,
     Expression<String>? imageStatus,
@@ -3376,6 +3510,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
       if (dialogueJson != null) 'dialogue_json': dialogueJson,
       if (visualPrompt != null) 'visual_prompt': visualPrompt,
       if (caption != null) 'caption': caption,
+      if (shotsJson != null) 'shots_json': shotsJson,
+      if (charactersJson != null) 'characters_json': charactersJson,
+      if (shotImagesJson != null) 'shot_images_json': shotImagesJson,
       if (durationOverrideSec != null)
         'duration_override_sec': durationOverrideSec,
       if (imagePath != null) 'image_path': imagePath,
@@ -3401,6 +3538,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
     Value<String>? dialogueJson,
     Value<String>? visualPrompt,
     Value<String>? caption,
+    Value<String>? shotsJson,
+    Value<String>? charactersJson,
+    Value<String>? shotImagesJson,
     Value<double?>? durationOverrideSec,
     Value<String?>? imagePath,
     Value<String>? imageStatus,
@@ -3423,6 +3563,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
       dialogueJson: dialogueJson ?? this.dialogueJson,
       visualPrompt: visualPrompt ?? this.visualPrompt,
       caption: caption ?? this.caption,
+      shotsJson: shotsJson ?? this.shotsJson,
+      charactersJson: charactersJson ?? this.charactersJson,
+      shotImagesJson: shotImagesJson ?? this.shotImagesJson,
       durationOverrideSec: durationOverrideSec ?? this.durationOverrideSec,
       imagePath: imagePath ?? this.imagePath,
       imageStatus: imageStatus ?? this.imageStatus,
@@ -3462,6 +3605,15 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
     }
     if (caption.present) {
       map['caption'] = Variable<String>(caption.value);
+    }
+    if (shotsJson.present) {
+      map['shots_json'] = Variable<String>(shotsJson.value);
+    }
+    if (charactersJson.present) {
+      map['characters_json'] = Variable<String>(charactersJson.value);
+    }
+    if (shotImagesJson.present) {
+      map['shot_images_json'] = Variable<String>(shotImagesJson.value);
     }
     if (durationOverrideSec.present) {
       map['duration_override_sec'] = Variable<double>(
@@ -3517,6 +3669,9 @@ class ScenesCompanion extends UpdateCompanion<Scene> {
           ..write('dialogueJson: $dialogueJson, ')
           ..write('visualPrompt: $visualPrompt, ')
           ..write('caption: $caption, ')
+          ..write('shotsJson: $shotsJson, ')
+          ..write('charactersJson: $charactersJson, ')
+          ..write('shotImagesJson: $shotImagesJson, ')
           ..write('durationOverrideSec: $durationOverrideSec, ')
           ..write('imagePath: $imagePath, ')
           ..write('imageStatus: $imageStatus, ')
@@ -6495,6 +6650,9 @@ typedef $$ScenesTableCreateCompanionBuilder = ScenesCompanion Function({
   Value<String> dialogueJson,
   Value<String> visualPrompt,
   Value<String> caption,
+  Value<String> shotsJson,
+  Value<String> charactersJson,
+  Value<String> shotImagesJson,
   Value<double?> durationOverrideSec,
   Value<String?> imagePath,
   Value<String> imageStatus,
@@ -6517,6 +6675,9 @@ typedef $$ScenesTableUpdateCompanionBuilder = ScenesCompanion Function({
   Value<String> dialogueJson,
   Value<String> visualPrompt,
   Value<String> caption,
+  Value<String> shotsJson,
+  Value<String> charactersJson,
+  Value<String> shotImagesJson,
   Value<double?> durationOverrideSec,
   Value<String?> imagePath,
   Value<String> imageStatus,
@@ -6590,6 +6751,21 @@ class $$ScenesTableFilterComposer
 
   ColumnFilters<String> get caption => $composableBuilder(
     column: $table.caption,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get shotsJson => $composableBuilder(
+    column: $table.shotsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get charactersJson => $composableBuilder(
+    column: $table.charactersJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get shotImagesJson => $composableBuilder(
+    column: $table.shotImagesJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6716,6 +6892,21 @@ class $$ScenesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get shotsJson => $composableBuilder(
+    column: $table.shotsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get charactersJson => $composableBuilder(
+    column: $table.charactersJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get shotImagesJson => $composableBuilder(
+    column: $table.shotImagesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<double> get durationOverrideSec => $composableBuilder(
     column: $table.durationOverrideSec,
     builder: (column) => ColumnOrderings(column),
@@ -6831,6 +7022,19 @@ class $$ScenesTableAnnotationComposer
   GeneratedColumn<String> get caption =>
       $composableBuilder(column: $table.caption, builder: (column) => column);
 
+  GeneratedColumn<String> get shotsJson =>
+      $composableBuilder(column: $table.shotsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get charactersJson => $composableBuilder(
+    column: $table.charactersJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get shotImagesJson => $composableBuilder(
+    column: $table.shotImagesJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<double> get durationOverrideSec => $composableBuilder(
     column: $table.durationOverrideSec,
     builder: (column) => column,
@@ -6940,6 +7144,9 @@ class $$ScenesTableTableManager
                 Value<String> dialogueJson = const Value.absent(),
                 Value<String> visualPrompt = const Value.absent(),
                 Value<String> caption = const Value.absent(),
+                Value<String> shotsJson = const Value.absent(),
+                Value<String> charactersJson = const Value.absent(),
+                Value<String> shotImagesJson = const Value.absent(),
                 Value<double?> durationOverrideSec = const Value.absent(),
                 Value<String?> imagePath = const Value.absent(),
                 Value<String> imageStatus = const Value.absent(),
@@ -6961,6 +7168,9 @@ class $$ScenesTableTableManager
                 dialogueJson: dialogueJson,
                 visualPrompt: visualPrompt,
                 caption: caption,
+                shotsJson: shotsJson,
+                charactersJson: charactersJson,
+                shotImagesJson: shotImagesJson,
                 durationOverrideSec: durationOverrideSec,
                 imagePath: imagePath,
                 imageStatus: imageStatus,
@@ -6984,6 +7194,9 @@ class $$ScenesTableTableManager
                 Value<String> dialogueJson = const Value.absent(),
                 Value<String> visualPrompt = const Value.absent(),
                 Value<String> caption = const Value.absent(),
+                Value<String> shotsJson = const Value.absent(),
+                Value<String> charactersJson = const Value.absent(),
+                Value<String> shotImagesJson = const Value.absent(),
                 Value<double?> durationOverrideSec = const Value.absent(),
                 Value<String?> imagePath = const Value.absent(),
                 Value<String> imageStatus = const Value.absent(),
@@ -7005,6 +7218,9 @@ class $$ScenesTableTableManager
                 dialogueJson: dialogueJson,
                 visualPrompt: visualPrompt,
                 caption: caption,
+                shotsJson: shotsJson,
+                charactersJson: charactersJson,
+                shotImagesJson: shotImagesJson,
                 durationOverrideSec: durationOverrideSec,
                 imagePath: imagePath,
                 imageStatus: imageStatus,

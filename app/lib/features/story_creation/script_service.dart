@@ -26,7 +26,9 @@ class ScriptService {
     final words = DurationEstimator.targetWords(durationSec, language);
     // Bangla uses many more tokens per word; the JSON wrapper adds overhead.
     final perWord = language == 'bn' ? 12 : 6;
-    return (6000 + words * perWord).clamp(8192, 32768);
+    // Camera shots add roughly 250 tokens per scene.
+    final shots = DurationEstimator.plannedSceneCount(durationSec) * 250;
+    return (6000 + words * perWord + shots).clamp(8192, 32768);
   }
 
   /// Calls the LLM and parses a [GeneratedScript]. Retries once when the

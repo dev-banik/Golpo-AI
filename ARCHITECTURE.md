@@ -69,9 +69,17 @@ The final duration comes from the measured TTS audio. Any difference from the re
 
 `RenderService` is resumable. State is stored per scene (`imageStatus`, `audioStatus`, `clipStatus`) and per job (`Jobs.step`, `progress`). Jobs that were running when the app died are marked `interrupted` on the next start and resumed.
 
-1. **Images**: the active image provider receives the scene's visual prompt, the story's visual style and the character appearances. If no image provider is configured, or it keeps failing, a **text card** rendered on the device is used instead. It is labelled honestly (`imageSource = text_card`, `videoKind = text_card` when every scene is a card).
-2. **Voice**: TTS writes a WAV for each scene (Gemini TTS falls back to the device voice). Recordings the user makes are never overwritten. Durations are measured with FFprobe.
-3. **Clips**: one H.264/AAC MP4 per scene with Ken-Burns zoom/pan, fades, narration volume, and caption PNG overlays.
+1. **Voice**: TTS writes a WAV for each scene (Gemini TTS falls back to the device voice). Recordings the user makes are never overwritten. Durations are measured with FFprobe. Voice comes first so shot plans follow real scene lengths.
+2. **Pictures**:
+   - **Character portraits.** When the provider supports reference images (`maxReferenceImages > 0`), one portrait is drawn per main character. It is cached under `projects/<id>/images/characters/`, or `stories/<storyId>/characters/` for series, keyed by a stable hash of the name, appearance and style.
+   - **Pass 1** draws shot 1 of every scene. **Pass 2** draws extra shots (`shotImagesJson`). Each request carries the reference portraits of the characters in the scene (`charactersJson`, plus name matching) and a prompt naming them ("image 0 is Mitu…").
+   - Shot prompts come from the script's `shots`, or are derived as wide, medium and close-up framings.
+   - If no image provider is configured, or it keeps failing, a **text card** rendered on the device is used instead. It is labelled honestly (`imageSource = text_card`, `videoKind = text_card` when every scene is a card).
+3. **Clips**: one H.264/AAC MP4 per scene.
+   - The shot count depends on scene length: 1 shot under 5 s, 2 under 9 s, otherwise 3.
+   - Each shot uses an eased zoompan on a 1.5–2× canvas. A missing extra shot becomes a "virtual close-up" crop of shot 1.
+   - Shots are chained with `xfade`, with an optional vignette and grade, then the scene fades in and out and the narration is mixed.
+   - Captions are karaoke style by default: one PNG per word, the line with that word highlighted, timed proportionally within the caption cue.
    Captions are rendered by Flutter's text engine, not by libass. The FFmpeg build has no HarfBuzz, so Bengali conjuncts would render incorrectly with libass.
 4. **Merge**: the concat demuxer (all clips share codec parameters), then background music looped, faded and mixed under the narration.
 5. **Finish**: thumbnail, an `.srt` sidecar, the probed final duration, a notification, and cleanup of the work directory.

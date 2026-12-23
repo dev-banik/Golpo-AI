@@ -98,6 +98,16 @@ class Scenes extends Table {
   TextColumn get visualPrompt => text().withDefault(const Constant(''))();
   TextColumn get caption => text().withDefault(const Constant(''))();
 
+  /// v2: English camera-shot prompts (JSON list, 0–3) from the script.
+  TextColumn get shotsJson => text().withDefault(const Constant('[]'))();
+
+  /// v2: names of the characters visible in the scene (JSON list).
+  TextColumn get charactersJson => text().withDefault(const Constant('[]'))();
+
+  /// v2: generated pictures for shots 2..n (JSON list of paths; shot 1 is
+  /// [imagePath]). Empty when only one picture exists.
+  TextColumn get shotImagesJson => text().withDefault(const Constant('[]'))();
+
   /// Optional user-chosen duration override (seconds); null = follow narration.
   RealColumn get durationOverrideSec => real().nullable()();
 
@@ -177,14 +187,17 @@ class AppDatabase extends _$AppDatabase {
   /// Bump on every schema change and add a step in [migration].
   /// Never drop user data in a migration.
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) => m.createAll(),
         onUpgrade: (m, from, to) async {
-          // v1 is the initial schema. Future migrations go here, e.g.:
-          // if (from < 2) await m.addColumn(projects, projects.someNewColumn);
+          if (from < 2) {
+            await m.addColumn(scenes, scenes.shotsJson);
+            await m.addColumn(scenes, scenes.charactersJson);
+            await m.addColumn(scenes, scenes.shotImagesJson);
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');

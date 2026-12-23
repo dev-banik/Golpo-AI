@@ -14,6 +14,8 @@ class RenderSettings {
     this.subtitleScale = 1.0,
     this.subtitlePosition = 'bottom',
     this.introOutro = true,
+    this.captionStyle = 'karaoke',
+    this.cinematic = true,
   });
 
   String? voiceId;
@@ -29,6 +31,12 @@ class RenderSettings {
   /// 'bottom' | 'middle' | 'top'
   String subtitlePosition;
   bool introOutro;
+
+  /// 'karaoke' (the spoken word lights up) | 'plain'
+  String captionStyle;
+
+  /// Soft vignette and gentle colour grade on pictures.
+  bool cinematic;
 
   factory RenderSettings.fromApp(AppSettings s) => RenderSettings(
         voiceId: s.ttsVoice,
@@ -52,6 +60,8 @@ class RenderSettings {
         'subtitleScale': subtitleScale,
         'subtitlePosition': subtitlePosition,
         'introOutro': introOutro,
+        'captionStyle': captionStyle,
+        'cinematic': cinematic,
       };
 
   factory RenderSettings.fromJson(Map j) {
@@ -67,6 +77,8 @@ class RenderSettings {
       subtitleScale: dbl(j['subtitleScale'], d.subtitleScale),
       subtitlePosition: j['subtitlePosition'] as String? ?? d.subtitlePosition,
       introOutro: j['introOutro'] as bool? ?? d.introOutro,
+      captionStyle: j['captionStyle'] as String? ?? d.captionStyle,
+      cinematic: j['cinematic'] as bool? ?? d.cinematic,
     );
   }
 

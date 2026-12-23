@@ -91,16 +91,38 @@ abstract class LlmProvider implements ProviderInfo {
 // ---------------------------------------------------------------- Image
 
 class ImageRequest {
-  const ImageRequest({required this.prompt, required this.width, required this.height, this.seed});
+  const ImageRequest({
+    required this.prompt,
+    required this.width,
+    required this.height,
+    this.seed,
+    this.referenceImages = const [],
+  });
   final String prompt;
   final int width;
   final int height;
   final int? seed;
+
+  /// Character reference pictures (PNG/JPEG bytes, already small). Only
+  /// providers with [ImageGenProvider.maxReferenceImages] > 0 use them; the
+  /// prompt refers to them as "image 0", "image 1", ... in this order.
+  final List<Uint8List> referenceImages;
 }
 
 abstract class ImageGenProvider implements ProviderInfo {
   @override
   ProviderCategory get category => ProviderCategory.image;
+
+  /// How many reference images [generateImage] accepts (0 = none). Checked
+  /// at call time because it can depend on the chosen model.
+  int get maxReferenceImages => 0;
+
+  /// Largest side of each reference image the provider accepts.
+  int get maxReferenceSide => 512;
+
+  /// Output size to request for a frame of [width]x[height]: providers can
+  /// pick a cheaper size; the app scales the result to the video frame.
+  (int, int) requestSize(int width, int height) => (width, height);
 
   /// Returns encoded image bytes (PNG or JPEG).
   Future<Uint8List> generateImage(ImageRequest request);
