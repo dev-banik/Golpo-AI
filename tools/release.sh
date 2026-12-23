@@ -17,6 +17,13 @@ APP="$ROOT/app"
 export PATH="$HOME/development/flutter/bin:$PATH"
 KEYPROPS="${GOLPOAI_KEY_PROPERTIES:-$HOME/.golpoai-signing/key.properties}"
 
+# apksigner needs a JDK: use $JAVA_HOME, else the JDK Flutter is configured with.
+if ! java -version >/dev/null 2>&1; then
+  JDK_DIR="${JAVA_HOME:-$(flutter config --list 2>/dev/null | awk -F': ' '/jdk-dir/{print $2}' | tr -d '"')}"
+  [ -n "$JDK_DIR" ] && [ -x "$JDK_DIR/bin/java" ] || { echo "ERROR: no JDK found (set JAVA_HOME)"; exit 1; }
+  export JAVA_HOME="$JDK_DIR" PATH="$JDK_DIR/bin:$PATH"
+fi
+
 [ -f "$KEYPROPS" ] || { echo "ERROR: signing config not found at $KEYPROPS"; exit 1; }
 
 FULL_VERSION=$(grep -E '^version:' "$APP/pubspec.yaml" | awk '{print $2}')
@@ -73,7 +80,7 @@ cat > "$OUT/BUILD_INFO.md" <<EOF
 - APK SHA-256: \`$SHA\`
 - Signing certificate SHA-256: \`$CERT_SHA\`
 - Flutter: $(flutter --version 2>/dev/null | head -1)
-- Java: $( (flutter doctor -v 2>/dev/null | grep -m1 "Java version" | sed 's/^ *• //') || echo n/a)
+- Java: $(java -version 2>&1 | head -1)
 - Git commit: $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo n/a)
 - Min Android: 7.0 (API 24) · ABIs: arm64-v8a, armeabi-v7a
 
