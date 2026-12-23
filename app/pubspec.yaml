@@ -3,7 +3,7 @@ description: "GolpoAI (গল্পAI) - AI storytelling & video creator for And
 publish_to: 'none'
 
 # MAJOR.MINOR.PATCH+versionCode  — versionCode MUST increase on every release.
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.13.0

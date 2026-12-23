@@ -16,6 +16,7 @@ You speak or type an idea in Bangla or English. GolpoAI writes a story, a series
 | Script editor: edit, reorder, add or delete scenes, read aloud | ✅ |
 | Image-based animated video: AI scene pictures, Ken-Burns motion, voice, subtitles and music, rendered by FFmpeg to an MP4 (H.264/AAC) | ✅ |
 | Same-looking characters in every scene (reference portraits), 1–3 camera shots per scene, karaoke subtitles (v1.1) | ✅ |
+| Video type: animation with characters or text only; optional character pictures (v1.2) | ✅ |
 | Text-card video when no picture AI is configured (clearly labelled) | ✅ |
 | Timeline: preview, regenerate or replace pictures, record your own voice, reorder, delete | ✅ |
 | AI title, description and hashtags; share sheet; SRT export; manual "published" history | ✅ |

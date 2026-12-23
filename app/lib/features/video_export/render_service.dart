@@ -127,6 +127,10 @@ class RenderService {
       if (scenes.isEmpty) throw AppException(AppErrorKind.badOutput, 'project has no scenes');
       final memory = await _storyMemory(project);
 
+      if (rs.isAnimation && await ref.read(providerRegistryProvider).activeImage() == null) {
+        throw AppException(AppErrorKind.notConfigured, 'animation needs a picture service', 'err_need_pictures');
+      }
+
       // 1. Voice (first, so scene lengths are known when planning shots) --
       await progress('voice', 0.0);
       final tts = await ref.read(providerRegistryProvider).activeTts();
@@ -142,21 +146,22 @@ class RenderService {
       // Character portraits first, then the first shot of EVERY scene, then
       // extra shots — so a limited daily quota covers all scenes first.
       await progress('images', 0.2);
-      ImageGenProvider? imageProvider = await ref.read(providerRegistryProvider).activeImage();
-      final (refs, refsDisabled) = await _ensureCharacterRefs(project, memory, imageProvider);
-      if (refsDisabled) imageProvider = null;
+      // Text mode never uses a picture service. Animation mode requires one
+      // and never silently turns scenes into text cards.
+      ImageGenProvider? imageProvider =
+          rs.isAnimation ? await ref.read(providerRegistryProvider).activeImage() : null;
+      final (refs, _) = await _ensureCharacterRefs(project, memory, imageProvider, rs, strict: rs.isAnimation);
       fresh = await _repo.scenes(projectId);
       for (var i = 0; i < fresh.length; i++) {
         _checkCancel(projectId);
-        final disabled = await _ensureImage(project, fresh[i], i, w, h, memory, imageProvider, refs);
-        if (disabled) imageProvider = null; // quota/auth: stop asking this run
+        await _ensureImage(project, fresh[i], i, w, h, memory, imageProvider, refs, rs, textMode: !rs.isAnimation);
         await progress('images', 0.2 + 0.25 * (i + 1) / fresh.length);
       }
       fresh = await _repo.scenes(projectId);
       for (var i = 0; i < fresh.length; i++) {
         _checkCancel(projectId);
         if (imageProvider == null) break;
-        final disabled = await _ensureExtraShots(project, fresh[i], i, w, h, memory, imageProvider, refs);
+        final disabled = await _ensureExtraShots(project, fresh[i], i, w, h, memory, imageProvider, refs, rs);
         if (disabled) imageProvider = null;
         await progress('images', 0.45 + 0.15 * (i + 1) / fresh.length);
       }
@@ -377,7 +382,7 @@ class RenderService {
           'their reference image');
     }
     parts.add(shot);
-    if (memory != null && memory.visualStyle.isNotEmpty) parts.add('Style: ${memory.visualStyle}');
+    parts.add('Style: ${styleOf(memory)}');
     final described = characters.where((c) => c.appearance.isNotEmpty).toList();
     if (described.isNotEmpty) {
       parts.add('Characters: ${described.map((c) => '${c.name}: ${c.appearance}').join('; ')}');
@@ -387,12 +392,18 @@ class RenderService {
     return '${parts.join('. ')}, no text, no letters, no watermark';
   }
 
+  static const defaultAnimationStyle = 'colourful 3D animated film style, soft cinematic lighting, expressive faces';
+
+  /// The story's art style, or a consistent animated look when none is set.
+  static String styleOf(StoryMemory? memory) =>
+      (memory?.visualStyle.trim().isNotEmpty ?? false) ? memory!.visualStyle.trim() : defaultAnimationStyle;
+
   /// Portrait prompt for a character's reference picture.
   @visibleForTesting
   static String characterPortraitPrompt(Character c, StoryMemory memory) => [
     'Character reference portrait of ${c.name}: ${c.appearance}',
     'upper body, facing the viewer, friendly natural expression, plain soft light background',
-    if (memory.visualStyle.isNotEmpty) 'Style: ${memory.visualStyle}',
+    'Style: ${styleOf(memory)}',
     'single person, centered, no text, no letters, no watermark',
   ].join('. ');
 
@@ -410,28 +421,60 @@ class RenderService {
       ? Directory(p.join(_paths.root.path, 'stories', project.storyId!, 'characters'))
       : Directory(p.join(_paths.projectDir(project.id).path, 'images', 'characters'));
 
-  /// Draws (once, then cached) a reference portrait for each main character.
-  /// Returns the portraits by lowercase name, and whether the provider hit a
-  /// quota/auth error.
+  /// Main characters: the story's, plus any named only by a user photo.
+  static List<Character> allCharacters(StoryMemory? memory, RenderSettings rs) {
+    final list = [...?memory?.characters];
+    for (final name in rs.characterPhotos.keys) {
+      if (!list.any((c) => c.name.trim().toLowerCase() == name.trim().toLowerCase())) {
+        list.add(Character(name: name));
+      }
+    }
+    return list;
+  }
+
+  /// Cached AI portrait file for a character (may not exist yet).
+  File portraitFile(Project project, Character c, StoryMemory? memory, ImageGenProvider provider) {
+    final key = _stableHash('${provider.id}|${c.name}|${c.appearance}|${memory?.visualStyle ?? ''}');
+    return File(p.join(_charactersDir(project).path, 'char_$key.png'));
+  }
+
+  /// Reference picture per main character, by lowercase name: the user's
+  /// photo when given, otherwise an AI portrait drawn once and cached.
+  /// Returns whether the provider hit a quota/auth error (non-strict), and
+  /// throws in [strict] mode.
   Future<(Map<String, Uint8List>, bool)> _ensureCharacterRefs(
     Project project,
     StoryMemory? memory,
     ImageGenProvider? provider,
-  ) async {
+    RenderSettings rs, {
+    bool strict = false,
+  }) async {
     final refs = <String, Uint8List>{};
-    if (provider == null || provider.maxReferenceImages == 0 || memory == null) return (refs, false);
-    final dir = _charactersDir(project);
-    await dir.create(recursive: true);
-    for (final c in memory.characters.where((c) => c.appearance.isNotEmpty).take(6)) {
-      final key = _stableHash('${provider.id}|${c.name}|${c.appearance}|${memory.visualStyle}');
-      final file = File(p.join(dir.path, 'char_$key.png'));
+    if (provider == null || provider.maxReferenceImages == 0) return (refs, false);
+    await _charactersDir(project).create(recursive: true);
+    final chars = allCharacters(memory, rs)
+        .where((c) => c.appearance.isNotEmpty || rs.photoFor(c.name) != null)
+        .take(6);
+    for (final c in chars) {
+      final photo = rs.photoFor(c.name);
+      if (photo != null && File(photo).existsSync()) {
+        refs[c.name.toLowerCase()] =
+            await normalizeImageToPng(await File(photo).readAsBytes(), maxSide: provider.maxReferenceSide);
+        continue;
+      }
+      final file = portraitFile(project, c, memory, provider);
       if (file.existsSync()) {
         refs[c.name.toLowerCase()] = await file.readAsBytes();
         continue;
       }
       try {
         final bytes = await provider.generateImage(
-          ImageRequest(prompt: characterPortraitPrompt(c, memory), width: 512, height: 512, seed: key),
+          ImageRequest(
+            prompt: characterPortraitPrompt(c, memory ?? StoryMemory()),
+            width: 512,
+            height: 512,
+            seed: _stableHash(file.path),
+          ),
         );
         final png = await normalizeImageToPng(bytes, maxSide: provider.maxReferenceSide);
         await file.writeAsBytes(png, flush: true);
@@ -439,7 +482,10 @@ class RenderService {
       } catch (e) {
         final ex = AppException.from(e);
         debugPrint('Character portrait failed (${c.name}): $ex');
-        if (ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth) return (refs, true);
+        if (ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth) {
+          if (strict) throw pictureError(ex);
+          return (refs, true);
+        }
       }
     }
     return (refs, false);
@@ -456,9 +502,10 @@ class RenderService {
     StoryMemory? memory,
     ImageGenProvider provider,
     Map<String, Uint8List> refs,
+    RenderSettings rs,
   ) {
     final prompts = shotPrompts(scene);
-    final chars = sceneCharacters(scene, memory);
+    final chars = sceneCharacters(scene, StoryMemory(characters: allCharacters(memory, rs), visualStyle: memory?.visualStyle ?? '', setting: memory?.setting ?? ''));
     final withRef = chars
         .where((c) => refs.containsKey(c.name.toLowerCase()))
         .take(provider.maxReferenceImages)
@@ -478,8 +525,14 @@ class RenderService {
     );
   }
 
-  /// Ensures the scene has a picture. Returns true when the provider hit a
-  /// quota/auth error (caller should stop using it for this run).
+  /// Ensures the scene has a picture.
+  ///
+  /// - [textMode]: always a text card (the user's own picture is kept; an AI
+  ///   picture already drawn stays on disk for switching back).
+  /// - otherwise (animation): an AI picture. A picture drawn earlier is reused.
+  ///   When [provider] is null or keeps failing, this THROWS with a specific
+  ///   message instead of silently using a text card. Returns true on a
+  ///   quota/auth error only when [strict] is false (legacy/preview callers).
   Future<bool> _ensureImage(
     Project project,
     Scene scene,
@@ -488,51 +541,97 @@ class RenderService {
     int h,
     StoryMemory? memory,
     ImageGenProvider? provider,
-    Map<String, Uint8List> refs, {
+    Map<String, Uint8List> refs,
+    RenderSettings rs, {
     bool force = false,
+    bool textMode = false,
+    bool strict = true,
   }) async {
     final existing = scene.imagePath;
-    final done = scene.imageStatus == 'done' || scene.imageStatus == 'fallback';
-    // A text card from an earlier render is retried once a picture service
-    // is connected.
-    final retryCard = scene.imageSource == 'text_card' && provider != null;
-    if (!force && !retryCard && done && existing != null && File(existing).existsSync()) return false;
-
+    final exists = existing != null && File(existing).existsSync();
     final dir = await _paths.ensure(project.id, 'images');
-    final out = p.join(dir.path, 'scene_${scene.id}.png');
-    var disable = false;
-    if (provider != null) {
-      final request = _shotRequest(project, scene, index, 0, w, h, memory, provider, refs);
-      for (var attempt = 0; attempt < 2; attempt++) {
-        try {
-          final bytes = await provider.generateImage(request);
-          final png = await normalizeImageToPng(bytes, maxSide: max(w, h) * 2);
-          await File(out).writeAsBytes(png, flush: true);
-          await _repo.updateScene(
-            scene.id,
-            ScenesCompanion(
-              imagePath: Value(out),
-              imageStatus: const Value('done'),
-              imageSource: const Value('ai'),
-              shotImagesJson: force ? const Value('[]') : const Value.absent(),
-              clipStatus: const Value('pending'),
-              lastError: const Value(null),
-            ),
-          );
-          return false;
-        } catch (e) {
-          final ex = AppException.from(e);
-          debugPrint('Image generation failed (scene ${index + 1}): $ex');
-          if (ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth) {
-            disable = true;
-            break;
-          }
-        }
+    final aiPath = p.join(dir.path, 'scene_${scene.id}.png');
+
+    if (textMode) {
+      if (!force && exists && (scene.imageSource == 'user' || scene.imageSource == 'text_card')) return false;
+      await _writeTextCard(project, scene, index, w, h, dir);
+      return false;
+    }
+
+    final done = scene.imageStatus == 'done' || scene.imageStatus == 'fallback';
+    if (!force && done && exists && scene.imageSource != 'text_card') return false;
+    if (!force && scene.imageSource == 'text_card' && existing != aiPath && File(aiPath).existsSync()) {
+      // Coming back from text mode: reuse the AI picture drawn before.
+      await _repo.updateScene(
+        scene.id,
+        ScenesCompanion(
+          imagePath: Value(aiPath),
+          imageStatus: const Value('done'),
+          imageSource: const Value('ai'),
+          clipStatus: const Value('pending'),
+        ),
+      );
+      return false;
+    }
+    if (provider == null) {
+      if (strict) throw AppException(AppErrorKind.notConfigured, 'no picture service', 'err_need_pictures');
+      await _writeTextCard(project, scene, index, w, h, dir);
+      return false;
+    }
+
+    AppException? last;
+    final request = _shotRequest(project, scene, index, 0, w, h, memory, provider, refs, rs);
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final bytes = await provider.generateImage(request);
+        final png = await normalizeImageToPng(bytes, maxSide: max(w, h) * 2);
+        await File(aiPath).writeAsBytes(png, flush: true);
+        await _repo.updateScene(
+          scene.id,
+          ScenesCompanion(
+            imagePath: Value(aiPath),
+            imageStatus: const Value('done'),
+            imageSource: const Value('ai'),
+            shotImagesJson: force ? const Value('[]') : const Value.absent(),
+            clipStatus: const Value('pending'),
+            lastError: const Value(null),
+          ),
+        );
+        return false;
+      } catch (e) {
+        last = AppException.from(e);
+        debugPrint('Image generation failed (scene ${index + 1}, try ${attempt + 1}): $last');
+        if (last.kind == AppErrorKind.quota || last.kind == AppErrorKind.auth) break;
       }
     }
-    // Honest fallback: a clearly-labelled text card, never presented as AI art.
-    // Show the caption, or a short opening excerpt, so the big card text does
-    // not just duplicate the subtitle line underneath it.
+    final ex = last!;
+    await _repo.updateScene(scene.id, ScenesCompanion(imageStatus: const Value('failed'), lastError: Value(ex.messageKey)));
+    if (!strict) {
+      await _writeTextCard(project, scene, index, w, h, dir);
+      return ex.kind == AppErrorKind.quota || ex.kind == AppErrorKind.auth;
+    }
+    throw pictureError(ex);
+  }
+
+  /// Maps a picture-service failure to a specific, friendly message.
+  @visibleForTesting
+  static AppException pictureError(AppException ex) => AppException(
+    ex.kind,
+    ex.detail,
+    switch (ex.kind) {
+      AppErrorKind.quota => 'err_picture_quota',
+      AppErrorKind.auth => 'err_picture_auth',
+      AppErrorKind.notConfigured => 'err_need_pictures',
+      AppErrorKind.network => 'err_network',
+      _ => 'err_picture_failed',
+    },
+  );
+
+  /// Honest text card, never presented as AI art. Written to its own file so
+  /// an AI picture of the scene (if any) is kept. Shows the caption, or a
+  /// short opening excerpt, so it doesn't duplicate the subtitle line.
+  Future<void> _writeTextCard(Project project, Scene scene, int index, int w, int h, Directory dir) async {
+    final out = p.join(dir.path, 'scene_${scene.id}_card.png');
     final text = scene.caption.isNotEmpty ? scene.caption : _shortExcerpt(scene.narration);
     final card = await renderTextCardPng(
       text: text,
@@ -548,12 +647,9 @@ class RenderService {
         imagePath: Value(out),
         imageStatus: const Value('fallback'),
         imageSource: const Value('text_card'),
-        shotImagesJson: const Value('[]'),
         clipStatus: const Value('pending'),
-        lastError: Value(provider != null ? 'image_provider_failed_fallback' : null),
       ),
     );
-    return disable;
   }
 
   /// Draws pictures for shots 2..n of an AI-pictured scene. Missing shots are
@@ -567,6 +663,7 @@ class RenderService {
     StoryMemory? memory,
     ImageGenProvider provider,
     Map<String, Uint8List> refs,
+    RenderSettings rs,
   ) async {
     if (scene.imageSource != 'ai' || scene.imageStatus != 'done') return false;
     final wanted = min(plannedShotCount(scene), shotPrompts(scene).length);
@@ -581,7 +678,7 @@ class RenderService {
     for (var k = 1; k < wanted; k++) {
       if (paths[k - 1].isNotEmpty && File(paths[k - 1]).existsSync()) continue;
       try {
-        final bytes = await provider.generateImage(_shotRequest(project, scene, index, k, w, h, memory, provider, refs));
+        final bytes = await provider.generateImage(_shotRequest(project, scene, index, k, w, h, memory, provider, refs, rs));
         final png = await normalizeImageToPng(bytes, maxSide: max(w, h) * 2);
         final out = p.join(dir.path, 'scene_${scene.id}_shot$k.png');
         await File(out).writeAsBytes(png, flush: true);
@@ -865,6 +962,62 @@ class RenderService {
     return cues;
   }
 
+  // ------------------------------------------------------------------ characters
+
+  /// Copies a user-chosen character picture into app storage as PNG and
+  /// returns its path. Used before a project exists (create screen).
+  static Future<String> importCharacterPhoto(AppPaths paths, Uint8List bytes) async {
+    final png = await normalizeImageToPng(bytes, maxSide: 1024);
+    final dir = Directory(p.join(paths.root.path, 'character_photos'));
+    await dir.create(recursive: true);
+    final out = p.join(dir.path, 'photo_${DateTime.now().microsecondsSinceEpoch}.png');
+    await File(out).writeAsBytes(png, flush: true);
+    return out;
+  }
+
+  /// Main characters of a project (story/script memory + photo-only names).
+  Future<List<Character>> projectCharacters(String projectId) async {
+    final project = await _repo.getProject(projectId);
+    if (project == null) return const [];
+    final rs = RenderSettings.decode(project.renderJson, ref.read(settingsProvider));
+    return allCharacters(await _storyMemory(project), rs);
+  }
+
+  /// The picture shown for a character: the user's photo, or the AI
+  /// portrait if one was drawn already. Null when neither exists yet.
+  Future<File?> characterPicture(String projectId, Character c) async {
+    final project = await _repo.getProject(projectId);
+    if (project == null) return null;
+    final rs = RenderSettings.decode(project.renderJson, ref.read(settingsProvider));
+    final photo = rs.photoFor(c.name);
+    if (photo != null && File(photo).existsSync()) return File(photo);
+    final provider = await ref.read(providerRegistryProvider).activeImage();
+    if (provider == null) return null;
+    final f = portraitFile(project, c, await _storyMemory(project), provider);
+    return f.existsSync() ? f : null;
+  }
+
+  /// Sets (or with null removes) the user's picture for a character, and
+  /// marks that character's AI-drawn scenes for redrawing.
+  Future<void> setCharacterPhoto(String projectId, String name, Uint8List? bytes) async {
+    final project = await _repo.getProject(projectId);
+    if (project == null) return;
+    final rs = RenderSettings.decode(project.renderJson, ref.read(settingsProvider));
+    rs.characterPhotos.removeWhere((k, _) => k.trim().toLowerCase() == name.trim().toLowerCase());
+    if (bytes != null) rs.characterPhotos[name.trim()] = await importCharacterPhoto(_paths, bytes);
+    await _repo.update(projectId, ProjectsCompanion(renderJson: Value(rs.encode())));
+    final memory = StoryMemory(characters: allCharacters(await _storyMemory(project), rs));
+    for (final scene in await _repo.scenes(projectId)) {
+      final has = sceneCharacters(scene, memory).any((c) => c.name.trim().toLowerCase() == name.trim().toLowerCase());
+      if (has && scene.imageSource == 'ai') {
+        await _repo.updateScene(
+          scene.id,
+          const ScenesCompanion(imageStatus: Value('pending'), shotImagesJson: Value('[]'), clipStatus: Value('pending')),
+        );
+      }
+    }
+  }
+
   // ------------------------------------------------------------------ scene ops
 
   Future<(Project, Scene, int)> _load(String projectId, String sceneId) async {
@@ -880,14 +1033,14 @@ class RenderService {
   Future<void> regenerateSceneImage(String projectId, String sceneId) async {
     final (project, scene, index) = await _load(projectId, sceneId);
     final (w, h) = AspectRatioOption.fromCode(project.aspect).size(project.quality);
-    final provider = await ref.read(providerRegistryProvider).activeImage();
+    final rs = RenderSettings.decode(project.renderJson, ref.read(settingsProvider));
+    final provider = rs.isAnimation ? await ref.read(providerRegistryProvider).activeImage() : null;
     final memory = await _storyMemory(project);
-    final (refs, disabled) = await _ensureCharacterRefs(project, memory, provider);
-    final usable = disabled ? null : provider;
-    await _ensureImage(project, scene, index, w, h, memory, usable, refs, force: true);
-    if (usable != null) {
+    final (refs, _) = await _ensureCharacterRefs(project, memory, provider, rs, strict: rs.isAnimation);
+    await _ensureImage(project, scene, index, w, h, memory, provider, refs, rs, force: true, textMode: !rs.isAnimation);
+    if (provider != null) {
       final (_, updated, _) = await _load(projectId, sceneId);
-      await _ensureExtraShots(project, updated, index, w, h, memory, usable, refs);
+      await _ensureExtraShots(project, updated, index, w, h, memory, provider, refs, rs);
     }
   }
 
@@ -959,13 +1112,13 @@ class RenderService {
     (project, scene, index) = await _load(projectId, sceneId);
     await _ensureAudio(project, scene, tts, rs);
     final memory = await _storyMemory(project);
-    final provider = await registry.activeImage();
-    final (refs, disabled) = await _ensureCharacterRefs(project, memory, provider);
+    final provider = rs.isAnimation ? await registry.activeImage() : null;
+    final (refs, _) = await _ensureCharacterRefs(project, memory, provider, rs, strict: rs.isAnimation);
     (project, scene, index) = await _load(projectId, sceneId);
-    final disabled2 = await _ensureImage(project, scene, index, w, h, memory, disabled ? null : provider, refs);
-    if (!disabled && !disabled2 && provider != null) {
+    await _ensureImage(project, scene, index, w, h, memory, provider, refs, rs, textMode: !rs.isAnimation);
+    if (provider != null) {
       (project, scene, index) = await _load(projectId, sceneId);
-      await _ensureExtraShots(project, scene, index, w, h, memory, provider, refs);
+      await _ensureExtraShots(project, scene, index, w, h, memory, provider, refs, rs);
     }
     await _invalidateClipsIfSettingsChanged(project, rs, w, h);
     (project, scene, index) = await _load(projectId, sceneId);

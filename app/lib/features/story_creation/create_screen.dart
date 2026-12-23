@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,14 +10,17 @@ import '../../data/database.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets/aspect_picker.dart';
 import '../../shared/widgets/big_action_tile.dart';
+import '../../shared/widgets/character_photo_dialog.dart';
 import '../../shared/widgets/date_format.dart';
 import '../../shared/widgets/duration_picker.dart';
 import '../../shared/widgets/error_card.dart';
 import '../../shared/widgets/loading_overlay.dart';
 import '../../shared/widgets/status_chip.dart';
+import '../../shared/widgets/video_type_picker.dart';
 import '../../shared/widgets/voice_idea_field.dart';
 import '../content_library/project_screen.dart';
 import '../script_editor/script_editor_screen.dart';
+import '../video_export/render_service.dart';
 import 'script_service.dart';
 
 const storyGenres = [
@@ -52,6 +57,10 @@ class _CreateScreenState extends ConsumerState<CreateScreen> {
   String? _genre;
   String? _tone;
   String? _audience;
+  String _visualMode = 'animation';
+
+  /// Optional character pictures: name → imported PNG path.
+  final Map<String, String> _photos = {};
   bool _loading = false;
   String _stage = '';
   Object? _error;
@@ -80,6 +89,20 @@ class _CreateScreenState extends ConsumerState<CreateScreen> {
     _ => 'new_story',
   };
 
+  /// Typed character names plus names that have a picture.
+  String _characterText() {
+    final typed = _characters.text.trim();
+    final missing = _photos.keys.where((n) => !typed.toLowerCase().contains(n.toLowerCase())).toList();
+    return [if (typed.isNotEmpty) typed, ...missing].join(', ');
+  }
+
+  Future<void> _addPhoto() async {
+    final picked = await pickCharacterPhoto(context);
+    if (picked == null) return;
+    final path = await RenderService.importCharacterPhoto(ref.read(appPathsProvider), picked.$2);
+    if (mounted) setState(() => _photos[picked.$1] = path);
+  }
+
   ScriptRequest _request() {
     final en = S(false);
     return ScriptRequest(
@@ -92,8 +115,10 @@ class _CreateScreenState extends ConsumerState<CreateScreen> {
       reelCategory: widget.mode == 'reel' && _genre != null ? en.t(_genre!) : '',
       tone: _tone == null ? '' : en.t(_tone!),
       audience: _audience == null ? '' : en.t(_audience!),
-      characters: _characters.text.trim(),
+      characters: _characterText(),
       setting: _setting.text.trim(),
+      visualMode: _visualMode,
+      characterPhotos: _visualMode == 'animation' ? Map.of(_photos) : const {},
     );
   }
 
@@ -205,6 +230,9 @@ class _CreateScreenState extends ConsumerState<CreateScreen> {
         DurationPicker(seconds: _duration, onChanged: (v) => setState(() => _duration = v)),
         SectionTitle(s.t('format'), icon: Icons.crop_rounded),
         AspectPicker(value: _aspect, onChanged: (v) => setState(() => _aspect = v)),
+        SectionTitle(s.t('video_type'), icon: Icons.movie_filter_rounded),
+        VideoTypePicker(value: _visualMode, onChanged: (v) => setState(() => _visualMode = v)),
+        if (_visualMode == 'animation') _photosCard(context),
         const SizedBox(height: 12),
         Card(
           child: ExpansionTile(
@@ -256,6 +284,48 @@ class _CreateScreenState extends ConsumerState<CreateScreen> {
           onPressed: _loading ? null : _generate,
         ),
       ],
+    );
+  }
+
+  Widget _photosCard(BuildContext context) {
+    final s = S.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.face_retouching_natural_rounded, size: 30),
+                const SizedBox(width: 10),
+                Expanded(child: Text(s.t('character_photos'), style: Theme.of(context).textTheme.titleMedium)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(s.t('character_photos_hint'), style: const TextStyle(fontSize: 16)),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final e in _photos.entries)
+                  InputChip(
+                    avatar: CircleAvatar(backgroundImage: FileImage(File(e.value))),
+                    label: Text(e.key),
+                    onDeleted: () => setState(() => _photos.remove(e.key)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _addPhoto,
+              icon: const Icon(Icons.add_a_photo_rounded),
+              label: Text(s.t('add_character_photo')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

@@ -14,13 +14,16 @@ import '../../core/localization/strings.dart';
 import '../../data/database.dart';
 import '../../domain/duration_estimator.dart';
 import '../../domain/render_settings.dart';
+import '../../domain/script_models.dart';
 import '../../domain/video_format.dart';
 import '../../integrations/provider_contracts.dart';
 import '../../shared/widgets/aspect_picker.dart';
 import '../../shared/widgets/big_action_tile.dart';
+import '../../shared/widgets/character_photo_dialog.dart';
 import '../../shared/widgets/confirm_dialog.dart';
 import '../../shared/widgets/error_card.dart';
 import '../../shared/widgets/video_player_view.dart';
+import '../../shared/widgets/video_type_picker.dart';
 import '../settings/provider_setup_screen.dart';
 import '../video_export/render_screen.dart';
 
@@ -208,7 +211,12 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
         children: [
-          _VideoKindCard(imageReady: imageReady),
+          _VideoKindCard(
+            imageReady: imageReady,
+            visualMode: rs.visualMode,
+            onModeChanged: (v) => _saveSettings(project, RenderSettings.fromJson(rs.toJson())..visualMode = v),
+          ),
+          if (rs.isAnimation) _CharactersCard(projectId: project.id, photoCount: rs.characterPhotos.length),
           SectionTitle(s.t('timeline'), icon: Icons.view_timeline_rounded),
           for (var i = 0; i < scenes.length; i++) _sceneCard(context, project, scenes, i, rs),
           _settingsPanel(context, project, rs),
@@ -528,13 +536,16 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
 }
 
 class _VideoKindCard extends ConsumerWidget {
-  const _VideoKindCard({required this.imageReady});
+  const _VideoKindCard({required this.imageReady, required this.visualMode, required this.onModeChanged});
   final bool imageReady;
+  final String visualMode;
+  final ValueChanged<String> onModeChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = S.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final animation = visualMode != 'text';
     return Card(
       color: scheme.secondaryContainer,
       child: Padding(
@@ -542,25 +553,24 @@ class _VideoKindCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(imageReady ? Icons.photo_rounded : Icons.text_fields_rounded, size: 30),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    s.t(imageReady ? 'video_kind_image' : 'video_kind_textcard'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              s.t(imageReady ? 'video_kind_image_desc' : 'video_kind_textcard_desc'),
-              style: const TextStyle(fontSize: 17),
-            ),
-            if (!imageReady) ...[
+            Text(s.t('video_type'), style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            VideoTypePicker(value: visualMode, onChanged: onModeChanged),
+            if (animation && imageReady) ...[
               const SizedBox(height: 8),
+              Text(s.t('video_kind_image_desc'), style: const TextStyle(fontSize: 16)),
+            ],
+            if (animation && !imageReady) ...[
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded, color: scheme.error, size: 28),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(s.t('err_need_pictures'), style: const TextStyle(fontSize: 17))),
+                ],
+              ),
+              const SizedBox(height: 6),
               Text(s.t('connect_images_hint'), style: const TextStyle(fontSize: 16)),
               const SizedBox(height: 10),
               SizedBox(
@@ -577,20 +587,93 @@ class _VideoKindCard extends ConsumerWidget {
                 ),
               ),
             ],
-            const Divider(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+final _charactersProvider = FutureProvider.autoDispose.family<List<(Character, File?)>, String>((ref, projectId) async {
+  final render = ref.watch(renderServiceProvider);
+  final chars = await render.projectCharacters(projectId);
+  return [for (final c in chars) (c, await render.characterPicture(projectId, c))];
+});
+
+/// Main characters with their picture: the user's own, the AI portrait once
+/// drawn, or "AI will draw". Pictures can be added, changed or removed.
+class _CharactersCard extends ConsumerWidget {
+  const _CharactersCard({required this.projectId, required this.photoCount});
+  final String projectId;
+
+  /// Only used to rebuild when photos change.
+  final int photoCount;
+
+  Future<void> _set(BuildContext context, WidgetRef ref, String? fixedName) async {
+    final picked = await pickCharacterPhoto(context, fixedName: fixedName);
+    if (picked == null) return;
+    await ref.read(renderServiceProvider).setCharacterPhoto(projectId, picked.$1, picked.$2);
+    ref.invalidate(_charactersProvider(projectId));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = S.of(context);
+    final chars = ref.watch(_charactersProvider(projectId)).value ?? const [];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               children: [
-                const Icon(Icons.videocam_off_rounded),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${s.t('video_kind_ai')} — ${s.t('coming_soon')}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                ),
+                const Icon(Icons.face_retouching_natural_rounded, size: 30),
+                const SizedBox(width: 10),
+                Expanded(child: Text(s.t('characters'), style: Theme.of(context).textTheme.titleMedium)),
               ],
             ),
-            Text(s.t('phase_note_video'), style: const TextStyle(fontSize: 15)),
+            const SizedBox(height: 4),
+            Text(s.t('character_photos_hint'), style: const TextStyle(fontSize: 16)),
+            for (final (c, pic) in chars)
+              Builder(
+                builder: (context) {
+                  final isUser = pic != null && pic.path.contains('character_photos');
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      radius: 28,
+                      backgroundImage: pic == null ? null : FileImage(pic),
+                      child: pic == null ? const Icon(Icons.person_rounded, size: 30) : null,
+                    ),
+                    title: Text(c.name, style: const TextStyle(fontSize: 18)),
+                    subtitle: Text(
+                      isUser ? s.t('your_photo') : s.t('ai_designs_character'),
+                      style: const TextStyle(fontSize: 15),
+                    ),
+                    trailing: isUser
+                        ? IconButton(
+                            tooltip: s.t('delete'),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            onPressed: () async {
+                              await ref.read(renderServiceProvider).setCharacterPhoto(projectId, c.name, null);
+                              ref.invalidate(_charactersProvider(projectId));
+                            },
+                          )
+                        : TextButton.icon(
+                            icon: const Icon(Icons.add_a_photo_rounded),
+                            label: Text(s.t('change_photo')),
+                            onPressed: () => _set(context, ref, c.name),
+                          ),
+                  );
+                },
+              ),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: () => _set(context, ref, null),
+              icon: const Icon(Icons.person_add_alt_1_rounded),
+              label: Text(s.t('add_character_photo')),
+            ),
           ],
         ),
       ),

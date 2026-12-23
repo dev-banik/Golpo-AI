@@ -18,6 +18,8 @@ class ScriptRequest {
     this.audience = '',
     this.reelCategory = '',
     this.ttsRate = 0.5,
+    this.visualMode = 'animation',
+    this.characterPhotos = const {},
   });
 
   /// 'story' | 'reel' | 'video'
@@ -36,6 +38,12 @@ class ScriptRequest {
   final String reelCategory;
   final double ttsRate;
 
+  /// 'animation' | 'text' — see RenderSettings.visualMode.
+  final String visualMode;
+
+  /// Optional user photos for named characters: name → local PNG path.
+  final Map<String, String> characterPhotos;
+
   Map<String, dynamic> toOptions() => {
     'mode': mode,
     'genre': genre,
@@ -44,6 +52,7 @@ class ScriptRequest {
     'setting': setting,
     'audience': audience,
     'reelCategory': reelCategory,
+    'visualMode': visualMode,
   };
 }
 
@@ -130,8 +139,15 @@ String _optionLines(ScriptRequest r) {
   if (r.characters.isNotEmpty) lines.add('- Characters to include: ${r.characters}');
   if (r.setting.isNotEmpty) lines.add('- Setting: ${r.setting}');
   if (r.audience.isNotEmpty) lines.add('- Target audience: ${r.audience}');
+  if (r.characterPhotos.isNotEmpty) {
+    lines.add('- These characters MUST appear, with exactly these names: ${r.characterPhotos.keys.join(', ')}');
+  }
+  if (r.visualMode != 'text') lines.add(animationRules);
   return lines.isEmpty ? '- (none — choose what fits the idea best)' : lines.join('\n');
 }
+
+/// Extra rules when the video is drawn as an animation with characters.
+const animationRules = '''- VIDEO STYLE: an animated video with characters. Create at least one main character with a fixed, detailed appearance in memory.characters (for informational or educational reels, a friendly host/narrator character who explains things). Show characters in nearly every scene, doing things, with visible emotions; list them in each scene's "characters". memory.visual_style must be one consistent, colourful animated cartoon style (for example "colourful 3D animated film style, soft cinematic lighting, expressive faces").''';
 
 String _lengthRules(ScriptPlan plan) =>
     '''
@@ -190,6 +206,7 @@ String nextEpisodePrompt({
   String genre = '',
   String tone = '',
   double ttsRate = 0.5,
+  bool animation = true,
 }) {
   final plan = ScriptPlan(durationSec, language, ttsRate: ttsRate);
   final eps = previous.map((e) => 'Episode ${e.number}: "${e.title}" — ${e.summary}').join('\n');
@@ -217,7 +234,7 @@ CONTINUITY RULES:
 - The title is this episode's own title (not the series title).
 ${genre.isNotEmpty ? '- Genre: $genre\n' : ''}${tone.isNotEmpty ? '- Tone: $tone\n' : ''}- Story language: ${languageName(language)}
 - Visual composition: ${aspectHint(aspect)}
-
+${animation ? '$animationRules\n' : ''}
 ${_lengthRules(plan)}
 
 In "memory", return the FULL updated memory: all characters (old and new), important_events of THIS episode, and the current unresolved list.

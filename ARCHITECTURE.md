@@ -74,7 +74,10 @@ The final duration comes from the measured TTS audio. Any difference from the re
    - **Character portraits.** When the provider supports reference images (`maxReferenceImages > 0`), one portrait is drawn per main character. It is cached under `projects/<id>/images/characters/`, or `stories/<storyId>/characters/` for series, keyed by a stable hash of the name, appearance and style.
    - **Pass 1** draws shot 1 of every scene. **Pass 2** draws extra shots (`shotImagesJson`). Each request carries the reference portraits of the characters in the scene (`charactersJson`, plus name matching) and a prompt naming them ("image 0 is Mitu…").
    - Shot prompts come from the script's `shots`, or are derived as wide, medium and close-up framings.
-   - If no image provider is configured, or it keeps failing, a **text card** rendered on the device is used instead. It is labelled honestly (`imageSource = text_card`, `videoKind = text_card` when every scene is a card).
+   - `RenderSettings.visualMode` decides what happens:
+     - **`text`** never calls a picture service. It writes text cards to `scene_<id>_card.png`, keeping any AI picture at `scene_<id>.png` for switching back.
+     - **`animation`** requires a picture service. If none is configured it fails before the voice step (`err_need_pictures`). If shot 1 of a scene keeps failing it fails with `err_picture_quota`, `err_picture_auth` or `err_picture_failed`, and the work done so far is kept for a resumed render.
+   - User character pictures (`RenderSettings.characterPhotos`, name → PNG) replace the AI portrait as that character's reference.
 3. **Clips**: one H.264/AAC MP4 per scene.
    - The shot count depends on scene length: 1 shot under 5 s, 2 under 9 s, otherwise 3.
    - Each shot uses an eased zoompan on a 1.5–2× canvas. A missing extra shot becomes a "virtual close-up" crop of shot 1.

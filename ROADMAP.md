@@ -1,6 +1,9 @@
 # Roadmap
 
-## v1.1.0: livelier picture videos (current)
+## v1.2.0: video type and character pictures (current)
+Choose animation with characters or text only. Optional user pictures for characters. Animation never silently falls back to text.
+
+## v1.1.0: livelier picture videos
 Character reference portraits (FLUX.2 klein), 1–3 camera shots per scene with crossfades, eased camera motion, karaoke subtitles and a cinematic look.
 
 ## v1.0.0: Phase 1 MVP

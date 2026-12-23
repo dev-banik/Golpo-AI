@@ -16,7 +16,9 @@ class RenderSettings {
     this.introOutro = true,
     this.captionStyle = 'karaoke',
     this.cinematic = true,
-  });
+    this.visualMode = 'animation',
+    Map<String, String>? characterPhotos,
+  }) : characterPhotos = characterPhotos ?? {};
 
   String? voiceId;
   double ttsRate;
@@ -37,6 +39,25 @@ class RenderSettings {
 
   /// Soft vignette and gentle colour grade on pictures.
   bool cinematic;
+
+  /// 'animation' (AI-drawn characters and scenes; never silently replaced by
+  /// text) | 'text' (text cards only, no picture service used).
+  String visualMode;
+
+  /// Optional user photos/drawings for characters: name → local PNG path.
+  /// Sent to the picture service as reference images (user is told first).
+  Map<String, String> characterPhotos;
+
+  bool get isAnimation => visualMode != 'text';
+
+  /// User photo for a character name (case-insensitive), if any.
+  String? photoFor(String name) {
+    final n = name.trim().toLowerCase();
+    for (final e in characterPhotos.entries) {
+      if (e.key.trim().toLowerCase() == n) return e.value;
+    }
+    return null;
+  }
 
   factory RenderSettings.fromApp(AppSettings s) => RenderSettings(
         voiceId: s.ttsVoice,
@@ -62,6 +83,8 @@ class RenderSettings {
         'introOutro': introOutro,
         'captionStyle': captionStyle,
         'cinematic': cinematic,
+        'visualMode': visualMode,
+        'characterPhotos': characterPhotos,
       };
 
   factory RenderSettings.fromJson(Map j) {
@@ -79,6 +102,10 @@ class RenderSettings {
       introOutro: j['introOutro'] as bool? ?? d.introOutro,
       captionStyle: j['captionStyle'] as String? ?? d.captionStyle,
       cinematic: j['cinematic'] as bool? ?? d.cinematic,
+      visualMode: j['visualMode'] as String? ?? d.visualMode,
+      characterPhotos: j['characterPhotos'] is Map
+          ? (j['characterPhotos'] as Map).map((k, v) => MapEntry('$k', '$v'))
+          : null,
     );
   }
 

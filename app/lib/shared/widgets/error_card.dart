@@ -64,7 +64,10 @@ class ErrorCard extends StatelessWidget {
             const SizedBox(height: 10),
             Text(message, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: scheme.onErrorContainer)),
             // Key missing/invalid: offer a direct way to the setup screen.
-            if (message == s.t('err_not_configured') || message == s.t('err_auth')) ...[
+            if (message == s.t('err_not_configured') ||
+                message == s.t('err_auth') ||
+                message == s.t('err_need_pictures') ||
+                message == s.t('err_picture_auth')) ...[
               const SizedBox(height: 14),
               FilledButton.icon(
                 onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProviderSetupScreen())),

@@ -4,11 +4,14 @@
 enum AppErrorKind { network, auth, quota, server, safety, badOutput, notConfigured, render, tts, storage, unknown }
 
 class AppException implements Exception {
-  AppException(this.kind, [this.detail = '']);
+  AppException(this.kind, [this.detail = '', this.keyOverride]);
   final AppErrorKind kind;
   final String detail;
 
-  String get messageKey => switch (kind) {
+  /// A more specific message key than the kind's default (e.g. picture quota).
+  final String? keyOverride;
+
+  String get messageKey => keyOverride ?? switch (kind) {
         AppErrorKind.network => 'err_network',
         AppErrorKind.auth => 'err_auth',
         AppErrorKind.quota => 'err_quota',

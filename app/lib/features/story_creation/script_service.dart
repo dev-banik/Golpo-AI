@@ -133,7 +133,9 @@ class ScriptService {
       }
     }
 
+    final (visualMode, _) = await _seriesLook(storyId);
     final prompt = nextEpisodePrompt(
+      animation: visualMode != 'text',
       storyTitle: story.title,
       memory: memory,
       previous: [for (final e in eps) EpisodeContext(number: e.number, title: e.title, summary: e.summary)],
@@ -164,7 +166,21 @@ class ScriptService {
     return longer;
   }
 
-  Map<String, dynamic> _renderDefaults() => RenderSettings.fromApp(_settings).toJson();
+  Map<String, dynamic> _renderDefaults({String visualMode = 'animation', Map<String, String> photos = const {}}) =>
+      (RenderSettings.fromApp(_settings)
+            ..visualMode = visualMode
+            ..characterPhotos = {...photos})
+          .toJson();
+
+  /// Video type and character photos of the story's latest earlier episode,
+  /// so a series keeps its look.
+  Future<(String, Map<String, String>)> _seriesLook(String storyId) async {
+    final all = await ref.read(projectRepoProvider).watchProjects().first;
+    final prev = all.where((p) => p.storyId == storyId).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (prev.isEmpty) return ('animation', const <String, String>{});
+    final rs = RenderSettings.decode(prev.first.renderJson, _settings);
+    return (rs.visualMode, rs.characterPhotos);
+  }
 
   Future<String> saveNew(ScriptRequest r, GeneratedScript s) async {
     final projects = ref.read(projectRepoProvider);
@@ -191,7 +207,7 @@ class ScriptService {
       userIdea: r.idea,
       options: r.toOptions(),
       storyId: storyId,
-      render: _renderDefaults(),
+      render: _renderDefaults(visualMode: r.visualMode, photos: r.characterPhotos),
     );
     await projects.saveScript(project.id, s);
     await projects.setStatus(project.id, 'scripted');
@@ -221,6 +237,7 @@ class ScriptService {
     final story = await stories.getStory(storyId);
     if (story == null) throw AppException(AppErrorKind.unknown, 'story $storyId not found');
     final number = await stories.nextEpisodeNumber(storyId);
+    final (visualMode, photos) = await _seriesLook(storyId);
     final project = await projects.createProject(
       title: s.title,
       contentType: 'episode',
@@ -231,7 +248,7 @@ class ScriptService {
       userIdea: idea,
       options: {'mode': 'episode', 'genre': story.genre, 'tone': story.tone, 'episodeNumber': number},
       storyId: storyId,
-      render: _renderDefaults(),
+      render: _renderDefaults(visualMode: visualMode, photos: photos),
     );
     await projects.saveScript(project.id, s);
     await projects.setStatus(project.id, 'scripted');

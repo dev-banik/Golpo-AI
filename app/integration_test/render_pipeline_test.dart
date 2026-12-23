@@ -18,6 +18,9 @@ import 'package:golpo_ai/data/repositories.dart';
 import 'package:golpo_ai/domain/render_settings.dart';
 import 'package:golpo_ai/domain/script_models.dart';
 import 'package:golpo_ai/features/video_export/ffmpeg_runner.dart';
+import 'package:golpo_ai/features/video_export/render_service.dart';
+import 'package:golpo_ai/data/database.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:golpo_ai/integrations/provider_contracts.dart';
 import 'package:golpo_ai/integrations/provider_registry.dart';
 import 'package:integration_test/integration_test.dart';
@@ -90,7 +93,14 @@ class _FakeRegistry extends ProviderRegistry {
   Future<ImageGenProvider?> activeImage() async => fake;
 }
 
-Future<String> _makeProject(ProviderContainer c, String lang, String aspect, GeneratedScript script) async {
+Future<String> _makeProject(
+  ProviderContainer c,
+  String lang,
+  String aspect,
+  GeneratedScript script, {
+  String mode = 'text',
+  Map<String, String> photos = const {},
+}) async {
   final repo = c.read(projectRepoProvider);
   final settings = c.read(settingsProvider);
   final p = await repo.createProject(
@@ -101,7 +111,11 @@ Future<String> _makeProject(ProviderContainer c, String lang, String aspect, Gen
     aspect: aspect,
     quality: 480,
     script: script,
-    render: (RenderSettings.fromApp(settings)..music = 'calm').toJson(),
+    render: (RenderSettings.fromApp(settings)
+          ..music = 'calm'
+          ..visualMode = mode
+          ..characterPhotos = {...photos})
+        .toJson(),
   );
   await repo.saveScript(p.id, script);
   return p.id;
@@ -186,6 +200,12 @@ void main() {
   testWidgets('Bangla picture video: character portraits, multi-shot, karaoke (9:16)', (tester) async {
     final fake = _FakeImage();
     final c = await _container(image: fake);
+    final paths = c.read(appPathsProvider);
+    // A user picture for Rahim: used as his reference instead of an AI portrait.
+    final rahimPhoto = await RenderService.importCharacterPhoto(paths, await fake.generateImage(
+      const ImageRequest(prompt: 'user photo', width: 300, height: 400),
+    ));
+    fake.requests.clear();
     if (!await c.read(providerRegistryProvider).deviceTts.supportsLanguage('bn')) {
       markTestSkipped('No Bangla voice installed on this device TTS engine');
       return;
@@ -215,6 +235,8 @@ void main() {
           ),
         ],
       ),
+      mode: 'animation',
+      photos: {'Rahim': rahimPhoto},
     );
     await _renderAndVerify(c, id, scenes: 2, kind: 'image_animated');
     final portraits = fake.requests.where((r) => r.prompt.startsWith('Character reference portrait')).length;
@@ -222,10 +244,45 @@ void main() {
     // ignore: avoid_print
     print('FAKE requests=${fake.requests.length} portraits=$portraits withRefs=${withRefs.length} '
         'refCounts=${withRefs.map((r) => r.referenceImages.length).toList()}');
-    expect(portraits, 2);
+    expect(portraits, 1, reason: 'Rahim has a user picture, only Mitu is drawn');
     expect(withRefs, isNotEmpty);
     expect(withRefs.any((r) => r.referenceImages.length == 2), isTrue, reason: 'scene 2 shows both characters');
     final scenesNow = await c.read(projectRepoProvider).scenes(id);
     expect(scenesNow.every((s) => s.imageSource == 'ai'), isTrue);
+
+    // Switch to text mode: text cards, no new picture requests.
+    final repo = c.read(projectRepoProvider);
+    Future<void> setMode(String m) async {
+      final p = (await repo.getProject(id))!;
+      final rs = RenderSettings.decode(p.renderJson, c.read(settingsProvider))..visualMode = m;
+      await repo.update(id, ProjectsCompanion(renderJson: Value(rs.encode())));
+    }
+
+    final before = fake.requests.length;
+    await setMode('text');
+    await _renderAndVerify(c, id, scenes: 2, kind: 'text_card');
+    expect(fake.requests.length, before, reason: 'text mode never calls the picture service');
+
+    // Back to animation: the earlier AI pictures are reused, nothing redrawn.
+    await setMode('animation');
+    await _renderAndVerify(c, id, scenes: 2, kind: 'image_animated');
+    expect(fake.requests.length, before, reason: 'pictures drawn before are reused');
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  testWidgets('Animation without a picture service stops with a clear message', (tester) async {
+    final c = await _container();
+    final id = await _makeProject(
+      c,
+      'en',
+      '9:16',
+      GeneratedScript(title: 'No pictures', scenes: [SceneSpec(narration: 'A short scene.')]),
+      mode: 'animation',
+    );
+    await c.read(renderServiceProvider).start(id);
+    final p = (await c.read(projectRepoProvider).getProject(id))!;
+    // ignore: avoid_print
+    print('NO-PROVIDER status=${p.status} err=${p.lastError}');
+    expect(p.status, ProjectStatus.failed);
+    expect(p.lastError, 'err_need_pictures');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }
