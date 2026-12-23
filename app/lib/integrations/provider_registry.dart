@@ -48,7 +48,10 @@ class ProviderRegistry {
   Future<T?> _activeOrFirst<T extends ProviderInfo>(List<T> list, String activeId) async {
     final active = list.where((p) => p.id == activeId).firstOrNull;
     if (active != null && await active.isConfigured()) return active;
+    // Fallback only to services that cost nothing. A paid service (e.g. Gemini
+    // Image, which shares the Gemini key) is used only when the user picked it.
     for (final p in list) {
+      if (p.capabilities.free == FreeTier.paid) continue;
       if (await p.isConfigured()) return p;
     }
     return null;
