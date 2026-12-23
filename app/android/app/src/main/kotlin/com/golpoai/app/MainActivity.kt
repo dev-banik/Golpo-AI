@@ -1,4 +1,4 @@
-package com.golpoai.golpo_ai
+package com.golpoai.app
 
 import io.flutter.embedding.android.FlutterActivity
 

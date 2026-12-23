@@ -238,10 +238,12 @@ class S {
     'copy_all': 'সব কপি করুন',
     'copied': 'কপি হয়েছে',
     'platforms': 'কোথায় প্রকাশ করবেন',
-    'platform_not_ready': 'সরাসরি প্রকাশ এখনো চালু হয়নি (পরের সংস্করণে আসছে)। আপাতত "শেয়ার করুন" দিয়ে নিজে পোস্ট করুন।',
+    'platform_not_ready':
+        'সরাসরি প্রকাশ এখনো চালু হয়নি (পরের সংস্করণে আসছে)। আপাতত "শেয়ার করুন" দিয়ে নিজে পোস্ট করুন।',
     'mark_published': 'আমি নিজে প্রকাশ করেছি — চিহ্নিত করুন',
     'mark_published_q': 'কোথায় প্রকাশ করেছেন?',
-    'ai_disclosure': 'মনে রাখবেন: এই ভিডিওতে AI দিয়ে তৈরি ছবি/কণ্ঠ আছে। প্রকাশের সময় প্ল্যাটফর্মে "AI দিয়ে তৈরি" চিহ্ন দিন।',
+    'ai_disclosure':
+        'মনে রাখবেন: এই ভিডিওতে AI দিয়ে তৈরি ছবি/কণ্ঠ আছে। প্রকাশের সময় প্ল্যাটফর্মে "AI দিয়ে তৈরি" চিহ্ন দিন।',
     'published_empty': 'এখনো কোনো ভিডিও প্রকাশ করা হয়নি।',
     'app_language': 'অ্যাপের ভাষা',
     'default_video_language': 'ভিডিওর ভাষা (সাধারণত)',
@@ -325,6 +327,14 @@ class S {
     'platform_other': 'অন্যান্য',
     'not_connected': 'যুক্ত নয়',
     'helper_setup_mode': 'সাহায্যকারীর সেটিংস',
+    'tier_free': 'বিনামূল্যে',
+    'tier_free_quota': 'দৈনিক বিনামূল্যের সীমা আছে',
+    'tier_trial': 'শুরুতে কিছু বিনামূল্যের ক্রেডিট',
+    'tier_paid': 'টাকা লাগে',
+    'tier_unknown': 'খরচ জানা নেই',
+    'about_body': 'গল্পAI দিয়ে মুখে বলে বা লিখে গল্প, রিলস ও ভিডিও বানানো যায়। AI গল্প লেখে, ছবি আঁকে, পড়ে শোনায় — আর ফোনেই সব জোড়া লাগিয়ে ভিডিও তৈরি হয়।',
+    'licences_note': 'এই অ্যাপে FFmpeg (GPL লাইসেন্স) ও Hind Siliguri ফন্ট (SIL Open Font License) ব্যবহার করা হয়েছে।',
+    'open_source_licences': 'ওপেন সোর্স লাইসেন্স',
   };
 
   static const Map<String, String> en = {
@@ -487,7 +497,8 @@ class S {
     'merge_all': 'Join all clips together',
     'make_video_now': 'Make the video',
     'video_kind_image': 'Animated video from pictures',
-    'video_kind_image_desc': 'AI draws a picture for every scene; gentle motion, voice and text are added to make the video.',
+    'video_kind_image_desc':
+        'AI draws a picture for every scene; gentle motion, voice and text are added to make the video.',
     'video_kind_textcard': 'Text-card video (no pictures)',
     'video_kind_textcard_desc': 'No picture service is connected, so the video uses coloured backgrounds with text.',
     'video_kind_ai': 'AI motion video',
@@ -502,7 +513,8 @@ class S {
     'render_done': 'Your video is ready!',
     'render_failed': 'There was a problem making the video',
     'render_resume': 'Resume making the video',
-    'duration_mismatch': 'The video will be about {got}; you asked for {want}. The difference comes from the reading speed.',
+    'duration_mismatch':
+        'The video will be about {got}; you asked for {want}. The difference comes from the reading speed.',
     'my_videos_empty': 'No videos yet.',
     'filter_all': 'All',
     'filter_draft': 'Drafts',
@@ -535,7 +547,8 @@ class S {
     'copy_all': 'Copy all',
     'copied': 'Copied',
     'platforms': 'Where to publish',
-    'platform_not_ready': 'Direct publishing is not available yet (coming in a later version). For now, use "Share" to post it yourself.',
+    'platform_not_ready':
+        'Direct publishing is not available yet (coming in a later version). For now, use "Share" to post it yourself.',
     'mark_published': 'I published it myself — mark it',
     'mark_published_q': 'Where did you publish it?',
     'ai_disclosure': 'Remember: this video contains AI-generated pictures/voice. Turn on the platform\'s "AI-generated" label when publishing.',
@@ -554,7 +567,8 @@ class S {
     'clear_cache': 'Clear temporary files',
     'about': 'About GolpoAI',
     'version': 'Version {v}',
-    'privacy_note': 'Your ideas and stories are sent only to the AI services you choose. Videos and projects stay on this phone.',
+    'privacy_note':
+        'Your ideas and stories are sent only to the AI services you choose. Videos and projects stay on this phone.',
     'setup_needed_title': 'An AI service needs to be connected',
     'setup_needed_body': 'Writing stories needs an AI service key (API key). Ask a family member to set it up once.',
     'go_setup': 'Go to setup',
@@ -588,7 +602,8 @@ class S {
     'err_bad_output': "The AI's answer could not be understood. Please try again.",
     'err_not_configured': 'No AI service is connected for this task.',
     'err_render': 'There was a problem joining the video.',
-    'err_tts': 'Could not make the voice. Check that a Bangla voice is installed in the phone\'s "Text-to-speech" settings.',
+    'err_tts':
+        'Could not make the voice. Check that a Bangla voice is installed in the phone\'s "Text-to-speech" settings.',
     'err_storage': 'Not enough storage space on the phone.',
     'err_unknown': 'Something went wrong.',
     'tts_no_bangla': 'No Bangla voice found on this phone. Download one in Settings → Languages → Text-to-speech, or record your own voice.',
@@ -622,5 +637,13 @@ class S {
     'platform_other': 'Other',
     'not_connected': 'Not connected',
     'helper_setup_mode': 'Helper settings',
+    'tier_free': 'Free',
+    'tier_free_quota': 'Free daily quota',
+    'tier_trial': 'Some free trial credits',
+    'tier_paid': 'Paid',
+    'tier_unknown': 'Cost unknown',
+    'about_body': 'GolpoAI turns a spoken or typed idea into stories, reels and videos. AI writes the story, draws pictures and reads aloud — and the video is assembled right on the phone.',
+    'licences_note': 'This app uses FFmpeg (GPL licence) and the Hind Siliguri font (SIL Open Font License).',
+    'open_source_licences': 'Open-source licences',
   };
 }

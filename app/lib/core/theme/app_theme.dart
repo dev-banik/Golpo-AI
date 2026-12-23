@@ -88,7 +88,10 @@ class AppTheme {
         subtitleTextStyle: TextStyle(fontSize: 16, color: Color(0xFF5C4A40), fontFamily: font),
       ),
       chipTheme: ChipThemeData(
-        labelStyle: const TextStyle(fontSize: 17, fontFamily: font),
+        // Explicit colour: without it M3 resolves a faded label (poor contrast).
+        labelStyle: const TextStyle(fontSize: 17, fontFamily: font, color: ink, fontWeight: FontWeight.w500),
+        secondaryLabelStyle: const TextStyle(fontSize: 17, fontFamily: font, color: ink, fontWeight: FontWeight.w700),
+        side: BorderSide(color: scheme.outline, width: 1.2),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),

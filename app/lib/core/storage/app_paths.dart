@@ -6,12 +6,14 @@ import 'package:path_provider/path_provider.dart';
 /// Central place for on-device file locations.
 ///
 /// Layout (app-private documents dir, survives updates):
+/// ```text
 ///   projects/<projectId>/images/scene_<sceneId>.png
 ///   projects/<projectId>/audio/scene_<sceneId>.wav
 ///   projects/<projectId>/clips/scene_<sceneId>.mp4
 ///   projects/<projectId>/work/...            (temporary render files)
 ///   projects/<projectId>/final.mp4, thumb.jpg, subtitles.srt
 ///   music/                                   (bundled tracks copied out of assets)
+/// ```
 class AppPaths {
   AppPaths(this.root);
   final Directory root;
